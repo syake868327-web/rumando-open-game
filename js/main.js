@@ -1,29 +1,32 @@
 // ルマンド開封チャレンジ - リアル3D版（three.js）
-// 縦方向（上端の背割りシール → 下端）へフィルムを裂いて観音開きにし、中のクレープクッキーを崩さず取り出す
+// 実物どおりの開け方：上端ギザギザの谷間（右寄り）から細いフィルム帯を縦（上→下）へピリピリ裂き、
+// 本体スリーブを残したまま片側を開けて、繊細なクレープ生地を欠けさせずに取り出す。
 import * as THREE from 'three';
 import * as Ranking from './ranking.js';
 
 // ---------------------------------------------------------------------------
-// 寸法定数（bag ローカル座標: x=左右, y=下(-3.15)〜上(+3.15), z=テーブルからの高さ）
+// 寸法定数（bag ローカル座標: x=左右, y=下(-3.15)〜上(+3.15), z=皿面からの高さ）
 // ---------------------------------------------------------------------------
-const BAG_HALF_LEN = 3.15;          // 全長 6.30（実物の細長いプロポーション）
-const BODY_HALF_LEN = 2.18;         // 中身が入るピロー胴体部
-const NECK_END = 2.42;              // 首の絞り〜シール部境界
-const HW_BODY = 0.43;               // 胴体の半幅（幅 0.86）
-const HW_NECK = 0.39;               // 首のくびれ半幅
-const HW_FIN = 0.49;                // 上下端シールの広がり半幅（幅 0.98）
-const HZ_BODY = 0.38;               // 胴体の厚み高さ
+const BAG_HALF_LEN = 3.15;          // 個包装全長 6.30
+const NECK_END = 2.42;              // 首の絞り〜圧着シール境界
+const HW_BODY = 0.43;               // 胴体の半幅（全幅 0.86）
+const HW_NECK = 0.39;               // 首元のくびれ半幅
+const HW_FIN = 0.49;                // 上下端シールのフレア半幅
+const HZ_BODY = 0.37;               // ピロー胴体の膨らみ高さ
 
-const STICK_LEN = 4.28;             // ルマンド本体の長さ
+const IDEAL_TEAR_X = 0.205;         // 右肩に沿う理想の縦裂きライン（右端から約27%の細帯）
+const IDEAL_TEAR_U = 0.5 + IDEAL_TEAR_X / (2 * HW_BODY); // 約 0.738
+
+const STICK_LEN = 4.28;             // ルマンド本体長さ
 const STICK_HALF = STICK_LEN / 2;
-const STICK_RX = 0.305;             // 本体の半幅
-const STICK_RZ = 0.155;             // 本体の半厚
+const STICK_RX = 0.305;             // 本体半幅
+const STICK_RZ = 0.155;             // 本体半厚
 const STICK_BASE_Z = 0.175;         // 袋内での本体中心高さ
 
-const TEAR_SPEED_OK = 3.0;          // 縦裂きの安全速度
-const LIFT_TOTAL = 2.6;             // STEP 2 の引き上げストローク換算距離
-const LIFT_SPEED_OK = 2.4;
-const LIFT_SPEED_SNAG = 0.85;
+const TEAR_SPEED_OK = 3.0;          // 縦裂きの安全スピード上限
+const PULL_TOTAL = 3.2;             // STEP 2 の引き出しストローク
+const PULL_SPEED_OK = 2.4;
+const PULL_SPEED_SNAG = 0.82;
 const GAUGE_MAX = 6.0;
 
 // ---------------------------------------------------------------------------
@@ -46,76 +49,76 @@ const resultScreen = $('result-screen');
 const rankingScreen = $('ranking-screen');
 
 // ---------------------------------------------------------------------------
-// three.js レンダラー・スタジオ環境マップ（IBL）
+// three.js レンダラー ＆ 室内ソフトボックス環境マップ（IBL）
 // ---------------------------------------------------------------------------
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xeadccf);
-scene.fog = new THREE.Fog(0xeadccf, 16, 36);
+scene.background = new THREE.Color(0xe7dcd0);
+scene.fog = new THREE.Fog(0xe7dcd0, 17, 36);
 
 function createStudioEnvironment(rend) {
   const pmrem = new THREE.PMREMGenerator(rend);
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x6e6259);
+  envScene.background = new THREE.Color(0x75695f);
 
-  const box = (w, h, col, pos, rotX = 0, rotY = 0) => {
+  const panel = (w, h, col, pos, rx = 0, ry = 0) => {
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
       new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })
     );
     m.position.copy(pos);
-    m.rotation.set(rotX, rotY, 0);
+    m.rotation.set(rx, ry, 0);
     envScene.add(m);
   };
-  // HDR相当の明るいソフトボックス面光源でセロファンと金帯のリアルな反射を作る
-  box(10, 14, new THREE.Color(4.2, 4.0, 3.7), new THREE.Vector3(2.2, 8.0, 2.5), Math.PI / 2.2, 0.2);
-  box(3.2, 14, new THREE.Color(5.5, 5.3, 5.0), new THREE.Vector3(-3.8, 6.5, -1.0), Math.PI / 2.8, -0.45);
-  box(12, 8, new THREE.Color(2.0, 2.1, 2.35), new THREE.Vector3(-7.0, 3.0, 4.0), 0, Math.PI / 2.4);
-  box(12, 8, new THREE.Color(1.9, 1.6, 1.3), new THREE.Vector3(7.0, 2.5, -3.0), 0, -Math.PI / 2.3);
-  box(24, 24, new THREE.Color(0.55, 0.38, 0.24), new THREE.Vector3(0, -5.0, 0), -Math.PI / 2, 0);
+  // ガラス皿・OPPセロファン・金帯にシャープなハイライトを落とす室内照明パネル
+  panel(9, 14, new THREE.Color(4.5, 4.3, 4.0), new THREE.Vector3(2.0, 8.2, 2.4), Math.PI / 2.15, 0.18);
+  panel(2.6, 15, new THREE.Color(6.0, 5.8, 5.5), new THREE.Vector3(-3.4, 6.8, -0.8), Math.PI / 2.7, -0.4);
+  panel(12, 8, new THREE.Color(2.1, 2.2, 2.45), new THREE.Vector3(-7.0, 3.2, 4.0), 0, Math.PI / 2.4);
+  panel(12, 8, new THREE.Color(2.0, 1.75, 1.45), new THREE.Vector3(7.0, 2.6, -3.0), 0, -Math.PI / 2.3);
+  panel(24, 24, new THREE.Color(0.62, 0.48, 0.35), new THREE.Vector3(0, -5.0, 0), -Math.PI / 2, 0);
 
-  const tex = pmrem.fromScene(envScene, 0.035).texture;
+  const tex = pmrem.fromScene(envScene, 0.03).texture;
   pmrem.dispose();
   return tex;
 }
 scene.environment = createStudioEnvironment(renderer);
-scene.environmentIntensity = 0.85;
+scene.environmentIntensity = 0.88;
 
 const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-const camTarget = new THREE.Vector3(0, 0.18, 0);
+const camTarget = new THREE.Vector3(0, 0.2, 0);
 const camDir = new THREE.Vector3(0.0, 0.92, 0.39).normalize();
 const camDirGoal = camDir.clone();
-let camFocusY = 0;
-let camSpanY = 7.35;
-let camFocusYGoal = 0;
-let camSpanYGoal = 7.35;
+let camFocusY = -0.1;
+let camSpanY = 7.7;
+let camFocusYGoal = -0.1;
+let camSpanYGoal = 7.7;
 
-scene.add(new THREE.HemisphereLight(0xfff7ee, 0x6f533e, 0.75));
-const keyLight = new THREE.DirectionalLight(0xfffaf2, 2.2);
-keyLight.position.set(3.2, 9.5, 4.2);
+scene.add(new THREE.HemisphereLight(0xfff8f0, 0x765a44, 0.8));
+const keyLight = new THREE.DirectionalLight(0xfffaf2, 2.15);
+keyLight.position.set(3.0, 9.5, 4.0);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
-keyLight.shadow.camera.left = -5.5;
-keyLight.shadow.camera.right = 5.5;
-keyLight.shadow.camera.top = 6.5;
-keyLight.shadow.camera.bottom = -6.5;
+keyLight.shadow.camera.left = -6.0;
+keyLight.shadow.camera.right = 6.0;
+keyLight.shadow.camera.top = 7.0;
+keyLight.shadow.camera.bottom = -7.0;
 keyLight.shadow.bias = -0.0004;
 keyLight.shadow.normalBias = 0.012;
 scene.add(keyLight);
 
-const fillLight = new THREE.DirectionalLight(0xeef2ff, 0.65);
+const fillLight = new THREE.DirectionalLight(0xf0f3ff, 0.65);
 fillLight.position.set(-5.0, 5.5, -2.5);
 scene.add(fillLight);
 
 // ---------------------------------------------------------------------------
-// リアルな木目テーブル（アルベド + バンプ/ラフネス）
+// 木目テーブル ＆ 艶のある白いガラス・陶器デザートプレート（添付写真3枚目の皿の質感）
 // ---------------------------------------------------------------------------
 function makeRealisticWood() {
   const c = document.createElement('canvas');
@@ -126,54 +129,39 @@ function makeRealisticWood() {
   const bg = b.getContext('2d');
 
   const base = g.createLinearGradient(0, 0, 1024, 1024);
-  base.addColorStop(0, '#c89b6e');
-  base.addColorStop(0.5, '#be8f61');
-  base.addColorStop(1, '#b58456');
+  base.addColorStop(0, '#c79b70');
+  base.addColorStop(0.5, '#bd8f63');
+  base.addColorStop(1, '#b18256');
   g.fillStyle = base;
   g.fillRect(0, 0, 1024, 1024);
-
   bg.fillStyle = '#808080';
   bg.fillRect(0, 0, 1024, 1024);
 
-  // 緩やかな木目の年輪帯
-  for (let i = 0; i < 220; i++) {
-    const y0 = (i / 220) * 1024 + (Math.random() - 0.5) * 8;
+  for (let i = 0; i < 200; i++) {
+    const y0 = (i / 200) * 1024 + (Math.random() - 0.5) * 8;
     const dark = Math.random() < 0.55;
-    const a = 0.03 + Math.random() * 0.075;
-    g.strokeStyle = dark ? `rgba(88,50,24,${a})` : `rgba(235,198,156,${a * 0.85})`;
-    g.lineWidth = 1.2 + Math.random() * 5.5;
+    const a = 0.03 + Math.random() * 0.07;
+    g.strokeStyle = dark ? `rgba(86,48,22,${a})` : `rgba(235,200,160,${a * 0.8})`;
+    g.lineWidth = 1.2 + Math.random() * 5;
     const phase = Math.random() * Math.PI * 2;
-    const amp = 4 + Math.random() * 14;
+    const amp = 4 + Math.random() * 13;
     const freq = 0.004 + Math.random() * 0.006;
-    g.beginPath();
-    bg.beginPath();
+    g.beginPath(); bg.beginPath();
     for (let x = 0; x <= 1024; x += 24) {
-      const yy = y0 + Math.sin(x * freq + phase) * amp + Math.sin(x * 0.019 + i) * 2.2;
+      const yy = y0 + Math.sin(x * freq + phase) * amp;
       if (x === 0) { g.moveTo(x, yy); bg.moveTo(x, yy); }
       else { g.lineTo(x, yy); bg.lineTo(x, yy); }
     }
     g.stroke();
-    bg.strokeStyle = dark ? 'rgba(60,60,60,0.16)' : 'rgba(185,185,185,0.12)';
+    bg.strokeStyle = dark ? 'rgba(60,60,60,0.15)' : 'rgba(185,185,185,0.12)';
     bg.lineWidth = g.lineWidth * 0.7;
     bg.stroke();
-  }
-  // 導管（微細な木の繊維孔）
-  for (let i = 0; i < 1800; i++) {
-    const x = Math.random() * 1024;
-    const y = Math.random() * 1024;
-    const len = 8 + Math.random() * 34;
-    g.fillStyle = `rgba(74,40,18,${0.04 + Math.random() * 0.08})`;
-    g.fillRect(x, y, len, 1);
-    bg.fillStyle = 'rgba(40,40,40,0.22)';
-    bg.fillRect(x, y, len, 1);
   }
 
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(3, 3);
-  map.anisotropy = 8;
-
   const bump = new THREE.CanvasTexture(b);
   bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
   bump.repeat.set(3, 3);
@@ -187,46 +175,126 @@ function makeRealisticWood() {
     new THREE.MeshPhysicalMaterial({
       map: wood.map,
       bumpMap: wood.bump,
-      bumpScale: 0.008,
-      roughness: 0.52,
-      clearcoat: 0.18,
+      bumpScale: 0.007,
+      roughness: 0.54,
+      clearcoat: 0.16,
       clearcoatRoughness: 0.45,
     })
   );
   table.rotation.x = -Math.PI / 2;
+  table.position.y = -0.055;
   table.receiveShadow = true;
   scene.add(table);
 }
 
-// 接地アンビエントシャドウ（袋の下の柔らかな落ち影）
+// 放射フルートレリーフ入りの艶やかな白磁・ガラス皿（こぼれたクレープ片がよく映える）
+function createFlutedPlate() {
+  const b = document.createElement('canvas');
+  const c = document.createElement('canvas');
+  b.width = c.width = 512;
+  b.height = c.height = 512;
+  const cg = c.getContext('2d');
+  const bg = b.getContext('2d');
+
+  const rg = cg.createRadialGradient(256, 256, 30, 256, 256, 256);
+  rg.addColorStop(0.0, '#f7f2eb');
+  rg.addColorStop(0.72, '#efe7dc');
+  rg.addColorStop(0.92, '#fcf9f4');
+  rg.addColorStop(1.0, '#e5dccf');
+  cg.fillStyle = rg;
+  cg.fillRect(0, 0, 512, 512);
+
+  bg.fillStyle = '#808080';
+  bg.fillRect(0, 0, 512, 512);
+  // 皿のリムに入る緩やかな放射フルート凹凸
+  bg.save();
+  bg.translate(256, 256);
+  const flutes = 28;
+  for (let i = 0; i < flutes; i++) {
+    const a = (i / flutes) * Math.PI * 2;
+    bg.save();
+    bg.rotate(a);
+    const g2 = bg.createLinearGradient(0, -14, 0, 14);
+    g2.addColorStop(0, 'rgba(65,65,65,0.28)');
+    g2.addColorStop(0.5, 'rgba(205,205,205,0.32)');
+    g2.addColorStop(1, 'rgba(65,65,65,0.28)');
+    bg.fillStyle = g2;
+    bg.fillRect(145, -14, 108, 28);
+    bg.restore();
+  }
+  bg.restore();
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bump = new THREE.CanvasTexture(b);
+
+  // 浅い皿の断面回転体（中央はフラット y=0 で袋とこぼれ片が自然に乗る）
+  const pts = [
+    new THREE.Vector2(0.0, -0.045),
+    new THREE.Vector2(2.6, -0.045),
+    new THREE.Vector2(3.75, 0.08),
+    new THREE.Vector2(3.85, 0.13),
+    new THREE.Vector2(3.72, 0.145),
+    new THREE.Vector2(2.55, 0.004),
+    new THREE.Vector2(0.0, 0.0),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 72);
+  // 上面から平面投影UVを付与
+  const pos = geo.attributes.position;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uvs[i * 2] = 0.5 + pos.getX(i) / 7.8;
+    uvs[i * 2 + 1] = 0.5 + pos.getZ(i) / 7.8;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshPhysicalMaterial({
+    map,
+    bumpMap: bump,
+    bumpScale: 0.01,
+    roughness: 0.14,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.07,
+    reflectivity: 0.9,
+  });
+  const plate = new THREE.Mesh(geo, mat);
+  plate.scale.set(0.92, 1, 1.08); // 上品なオーバルプレート
+  plate.receiveShadow = true;
+  plate.castShadow = true;
+  return plate;
+}
+scene.add(createFlutedPlate());
+
+// 袋直下のソフトな接地シャドウ
 function makeContactShadow() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 512;
   const g = c.getContext('2d');
-  const grd = g.createRadialGradient(64, 256, 8, 64, 256, 62);
-  grd.addColorStop(0, 'rgba(38,20,10,0.34)');
-  grd.addColorStop(0.65, 'rgba(38,20,10,0.14)');
-  grd.addColorStop(1, 'rgba(38,20,10,0)');
+  const grd = g.createRadialGradient(64, 256, 8, 64, 256, 60);
+  grd.addColorStop(0, 'rgba(42,24,14,0.28)');
+  grd.addColorStop(0.65, 'rgba(42,24,14,0.11)');
+  grd.addColorStop(1, 'rgba(42,24,14,0)');
   g.save();
   g.scale(1, 4.1);
   g.fillStyle = grd;
   g.beginPath();
-  g.arc(64, 62.4, 62, 0, Math.PI * 2);
+  g.arc(64, 62.4, 60, 0, Math.PI * 2);
   g.fill();
   g.restore();
-  const t = new THREE.CanvasTexture(c);
   const m = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.55, 6.7),
-    new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false })
+    new THREE.PlaneGeometry(1.45, 6.6),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })
   );
   m.rotation.x = -Math.PI / 2;
-  m.position.y = 0.002;
+  m.position.y = 0.005;
   return m;
 }
 scene.add(makeContactShadow());
 
 // ---------------------------------------------------------------------------
-// ルマンド本体（折り重なるクレープ生地 + ココアクリーム掛け + 断面層）
+// ルマンド本体（折りクレープ形状 ＋ ココアクリーム ＋ 3D欠け変形＆内層クレープ露出）
 // ---------------------------------------------------------------------------
 const stickCanvas = document.createElement('canvas');
 stickCanvas.width = 512;
@@ -243,44 +311,41 @@ function initStickTextures() {
   bCanvas.width = 512; bCanvas.height = 1024;
   const bg = bCanvas.getContext('2d');
 
-  // ルマンド特有の淡いミルキー・ピンクベージュ系ココアクリーム色
-  g.fillStyle = '#be8b6d';
+  // 実物の淡いミルキー・ココアベージュ色
+  g.fillStyle = '#ba8768';
   g.fillRect(0, 0, 512, 1024);
   bg.fillStyle = '#808080';
   bg.fillRect(0, 0, 512, 1024);
 
-  // 縦方向の折りひだに沿ったクリームの濃淡（谷は濃く、山は下の焼き色がわずかに透けて明るい）
   const folds = g.createLinearGradient(0, 0, 512, 0);
   const stops = [
-    [0.00, 'rgba(155,103,73,0.45)'],
-    [0.12, 'rgba(226,182,150,0.42)'],
-    [0.24, 'rgba(138,88,58,0.48)'],
-    [0.37, 'rgba(224,180,148,0.40)'],
-    [0.50, 'rgba(165,112,80,0.35)'],
-    [0.63, 'rgba(226,182,150,0.42)'],
-    [0.76, 'rgba(138,88,58,0.48)'],
+    [0.00, 'rgba(148,98,68,0.45)'],
+    [0.12, 'rgba(225,182,150,0.42)'],
+    [0.25, 'rgba(136,86,57,0.48)'],
+    [0.38, 'rgba(224,181,148,0.40)'],
+    [0.50, 'rgba(162,110,78,0.34)'],
+    [0.63, 'rgba(226,183,150,0.42)'],
+    [0.76, 'rgba(136,86,57,0.48)'],
     [0.88, 'rgba(224,180,148,0.38)'],
-    [1.00, 'rgba(155,103,73,0.45)'],
+    [1.00, 'rgba(148,98,68,0.45)'],
   ];
   for (const [p, col] of stops) folds.addColorStop(p, col);
   g.fillStyle = folds;
   g.fillRect(0, 0, 512, 1024);
 
-  // クレープの斜め巻きシワとクリームの流れ模様
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 250; i++) {
     const light = Math.random() < 0.52;
     g.strokeStyle = light
-      ? `rgba(232,193,162,${0.08 + Math.random() * 0.16})`
-      : `rgba(136,86,57,${0.08 + Math.random() * 0.16})`;
-    g.lineWidth = 2 + Math.random() * 7;
+      ? `rgba(232,193,162,${0.08 + Math.random() * 0.15})`
+      : `rgba(132,83,55,${0.08 + Math.random() * 0.15})`;
+    g.lineWidth = 2 + Math.random() * 6.5;
     const x0 = Math.random() * 512;
     const y0 = Math.random() * 1024;
-    const dx = (Math.random() - 0.35) * 90;
-    const dy = 70 + Math.random() * 170;
-    g.beginPath();
-    bg.beginPath();
+    const dx = (Math.random() - 0.35) * 85;
+    const dy = 70 + Math.random() * 165;
+    g.beginPath(); bg.beginPath();
     for (let t = 0; t <= 1; t += 0.125) {
-      const xx = x0 + dx * t + Math.sin(t * 7 + i) * 6;
+      const xx = x0 + dx * t + Math.sin(t * 7 + i) * 5.5;
       const yy = y0 + dy * t;
       if (t === 0) { g.moveTo(xx, yy); bg.moveTo(xx, yy); }
       else { g.lineTo(xx, yy); bg.lineTo(xx, yy); }
@@ -289,20 +354,6 @@ function initStickTextures() {
     bg.strokeStyle = light ? 'rgba(205,205,205,0.18)' : 'rgba(60,60,60,0.18)';
     bg.lineWidth = g.lineWidth;
     bg.stroke();
-  }
-
-  // 下層の薄焼きクレープの焼き色がほんのり透ける微細な斑
-  for (let i = 0; i < 420; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 1024;
-    const r = 3 + Math.random() * 11;
-    const rg = g.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, 'rgba(216,158,104,0.14)');
-    rg.addColorStop(1, 'rgba(216,158,104,0)');
-    g.fillStyle = rg;
-    g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
-    g.fill();
   }
 
   resetStickCoatCanvas();
@@ -319,42 +370,32 @@ function resetStickCoatCanvas() {
   if (stickTex) stickTex.needsUpdate = true;
 }
 
-// ダメージを受けた箇所のココアクリームが剥げて下の黄金色クレープ層が覗く
-function chipStickTexture(localY, intensity = 1) {
-  const ctx = stickCanvas.getContext('2d');
-  const v = THREE.MathUtils.clamp((localY + STICK_HALF) / STICK_LEN, 0.03, 0.97);
-  const py = (1 - v) * 1024;
-  const px = 128 + Math.random() * 256;
-  const rw = (8 + Math.random() * 18) * Math.min(1.8, 0.6 + intensity * 0.4);
-  const rh = (14 + Math.random() * 34) * Math.min(1.8, 0.6 + intensity * 0.4);
-  ctx.save();
-  ctx.translate(px, py);
-  ctx.rotate((Math.random() - 0.5) * 0.7);
-  ctx.fillStyle = '#c88745';
-  ctx.beginPath();
-  for (let k = 0; k < 7; k++) {
-    const a = (k / 7) * Math.PI * 2;
-    const rad = 0.65 + Math.random() * 0.45;
-    const x = Math.cos(a) * rw * rad;
-    const y = Math.sin(a) * rh * rad;
-    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+function stickCrossPoint(theta, y) {
+  const ct = Math.cos(theta);
+  const st = Math.sin(theta);
+  const sx = Math.sign(ct) * Math.pow(Math.abs(ct), 0.72);
+  const sz = Math.sign(st) * Math.pow(Math.abs(st), 0.78);
+  let x = sx * STICK_RX;
+  let z = sz * STICK_RZ;
+
+  const ax = Math.abs(x) / STICK_RX;
+  if (st > 0) {
+    const doubleRidge = 0.048 * Math.exp(-Math.pow((ax - 0.72) / 0.24, 2))
+                      - 0.036 * Math.exp(-Math.pow(ax / 0.34, 2))
+                      + 0.016 * Math.exp(-Math.pow((x / STICK_RX - 0.16) / 0.18, 2));
+    z += doubleRidge * st;
+  } else {
+    z += 0.012 * Math.cos(ax * Math.PI * 2) * (-st);
   }
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#7b461a';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.strokeStyle = '#e7b679';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(-rw * 0.4, -rh * 0.3);
-  ctx.lineTo(rw * 0.3, rh * 0.35);
-  ctx.stroke();
-  ctx.restore();
-  if (stickTex) stickTex.needsUpdate = true;
+
+  const wave = 0.012 * Math.sin(y * 8.5 + theta * 2.0)
+             + 0.008 * Math.sin(y * 16.0 - x * 14.0)
+             + 0.005 * Math.cos(y * 27.0 + theta * 5.0);
+  x += ct * wave;
+  z += st * wave * 0.85;
+  return { x, z };
 }
 
-// 断面の多層クレープテクスチャ（ルマンド生地.jpg 手前の断面を再現）
 function makeCrepeCrossSectionTextures() {
   const c = document.createElement('canvas');
   const b = document.createElement('canvas');
@@ -363,36 +404,31 @@ function makeCrepeCrossSectionTextures() {
   const g = c.getContext('2d');
   const bg = b.getContext('2d');
 
-  // 内部の暗い空隙
-  g.fillStyle = '#381c0a';
+  g.fillStyle = '#3c1f0c';
   g.fillRect(0, 0, 512, 512);
   bg.fillStyle = '#181818';
   bg.fillRect(0, 0, 512, 512);
 
-  // 幾重にも折り畳まれた薄焼きクレープの層
   const layers = 9;
   for (let l = 0; l < layers; l++) {
-    const yn = 78 + (l / (layers - 1)) * 356;
+    const yn = 76 + (l / (layers - 1)) * 360;
     const amp = 18 + (l % 3) * 10;
     const phase = l * 1.15;
-    // 影
-    g.strokeStyle = '#241004';
+    g.strokeStyle = '#261104';
     g.lineWidth = 22;
     g.lineCap = 'round';
     g.beginPath();
     for (let x = 52; x <= 460; x += 12) {
       const t = (x - 52) / 408;
-      const fold = Math.sin(t * Math.PI * 2.2 + phase) * amp + Math.sin(t * Math.PI * 5 + l) * 6;
-      const yy = yn + fold;
+      const yy = yn + Math.sin(t * Math.PI * 2.2 + phase) * amp + Math.sin(t * Math.PI * 5 + l) * 6;
       if (x === 52) g.moveTo(x, yy); else g.lineTo(x, yy);
     }
     g.stroke();
-
-    // 黄金色のクレープ生地
-    g.strokeStyle = l % 2 === 0 ? '#cc8a46' : '#b77432';
+    // バター感のある淡い黄金色の内層クレープ生地（添付写真3枚目の欠け断面の色）
+    g.strokeStyle = l % 2 === 0 ? '#d8a65c' : '#c69045';
     g.lineWidth = 12;
     g.stroke();
-    g.strokeStyle = '#e5af70';
+    g.strokeStyle = '#edd093';
     g.lineWidth = 4.5;
     g.stroke();
 
@@ -402,80 +438,48 @@ function makeCrepeCrossSectionTextures() {
     bg.beginPath();
     for (let x = 52; x <= 460; x += 12) {
       const t = (x - 52) / 408;
-      const fold = Math.sin(t * Math.PI * 2.2 + phase) * amp + Math.sin(t * Math.PI * 5 + l) * 6;
-      const yy = yn + fold;
+      const yy = yn + Math.sin(t * Math.PI * 2.2 + phase) * amp + Math.sin(t * Math.PI * 5 + l) * 6;
       if (x === 52) bg.moveTo(x, yy); else bg.lineTo(x, yy);
     }
     bg.stroke();
   }
-
-  // 外周を包む薄いクレープ巻きとココアクリームの縁取り
-  g.strokeStyle = '#c58442';
-  g.lineWidth = 16;
+  g.strokeStyle = '#cfa05a';
+  g.lineWidth = 15;
   g.strokeRect(32, 46, 448, 420);
-  g.strokeStyle = '#be8b6d';
+  g.strokeStyle = '#ba8768';
   g.lineWidth = 24;
   g.strokeRect(14, 24, 484, 464);
 
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
-  const bump = new THREE.CanvasTexture(b);
-  return { map, bump };
+  return { map, bump: new THREE.CanvasTexture(b) };
 }
 
-// ルマンド特有の断面プロファイル（両サイドがわずかにせり上がり中央に折り谷がある形状）
-function stickCrossPoint(theta, y) {
-  const ct = Math.cos(theta);
-  const st = Math.sin(theta);
-  // 角丸長方形ベース
-  const sx = Math.sign(ct) * Math.pow(Math.abs(ct), 0.72);
-  const sz = Math.sign(st) * Math.pow(Math.abs(st), 0.78);
-  let x = sx * STICK_RX;
-  let z = sz * STICK_RZ;
-
-  // 上面（st > 0）にルマンド特有の2本の縦ひだ山と中央の折り溝を造形
-  const ax = Math.abs(x) / STICK_RX;
-  if (st > 0) {
-    const doubleRidge = 0.048 * Math.exp(-Math.pow((ax - 0.72) / 0.24, 2))
-                      - 0.036 * Math.exp(-Math.pow(ax / 0.34, 2))
-                      + 0.016 * Math.exp(-Math.pow((x / STICK_RX - 0.16) / 0.18, 2));
-    z += doubleRidge * st;
-  } else {
-    // 底面もわずかにクレープの重なり凹凸
-    z += 0.012 * Math.cos(ax * Math.PI * 2) * (-st);
-  }
-
-  // 斜め方向に流れるクレープのさざ波凹凸
-  const wave = 0.012 * Math.sin(y * 8.5 + theta * 2.0)
-             + 0.008 * Math.sin(y * 16.0 - x * 14.0)
-             + 0.005 * Math.cos(y * 27.0 + theta * 5.0);
-  x += ct * wave;
-  z += st * wave * 0.85;
-  return { x, z };
-}
+const STICK_SEG_R = 56;
+const STICK_SEG_Y = 96;
+let stickSideVertCount = 0;
 
 function createRealisticStickMesh(coatMat, endMat) {
-  const segR = 56;
-  const segY = 96;
   const positions = [];
   const uvs = [];
   const indices = [];
 
-  // 側面（open cylinder）
-  for (let j = 0; j <= segY; j++) {
-    const v = j / segY;
+  for (let j = 0; j <= STICK_SEG_Y; j++) {
+    const v = j / STICK_SEG_Y;
     const y = -STICK_HALF + v * STICK_LEN;
-    for (let i = 0; i <= segR; i++) {
-      const u = i / segR;
+    for (let i = 0; i <= STICK_SEG_R; i++) {
+      const u = i / STICK_SEG_R;
       const theta = u * Math.PI * 2;
       const p = stickCrossPoint(theta, y);
       positions.push(p.x, y, p.z);
       uvs.push(u, v);
     }
   }
-  const stride = segR + 1;
-  for (let j = 0; j < segY; j++) {
-    for (let i = 0; i < segR; i++) {
+  stickSideVertCount = positions.length / 3;
+
+  const stride = STICK_SEG_R + 1;
+  for (let j = 0; j < STICK_SEG_Y; j++) {
+    for (let i = 0; i < STICK_SEG_R; i++) {
       const a = j * stride + i;
       const b = a + 1;
       const c = a + stride;
@@ -485,21 +489,19 @@ function createRealisticStickMesh(coatMat, endMat) {
   }
   const sideIndexCount = indices.length;
 
-  // 両端のカット断面キャップ（クレープ多層断面マテリアル）
   for (const dir of [1, -1]) {
     const y = dir * STICK_HALF;
     const centerIdx = positions.length / 3;
-    // わずかに内側へ窪ませてサクサク感を出す
     positions.push(0, y - dir * 0.012, 0);
     uvs.push(0.5, 0.5);
     const ringStart = positions.length / 3;
-    for (let i = 0; i <= segR; i++) {
-      const theta = (i / segR) * Math.PI * 2;
+    for (let i = 0; i <= STICK_SEG_R; i++) {
+      const theta = (i / STICK_SEG_R) * Math.PI * 2;
       const p = stickCrossPoint(theta, y);
       positions.push(p.x, y, p.z);
       uvs.push(0.5 + (p.x / (STICK_RX * 1.15)) * 0.5, 0.5 + (p.z / (STICK_RZ * 1.35)) * 0.5);
     }
-    for (let i = 0; i < segR; i++) {
+    for (let i = 0; i < STICK_SEG_R; i++) {
       if (dir > 0) indices.push(centerIdx, ringStart + i, ringStart + i + 1);
       else indices.push(centerIdx, ringStart + i + 1, ringStart + i);
     }
@@ -519,17 +521,92 @@ function createRealisticStickMesh(coatMat, endMat) {
   return mesh;
 }
 
+// 添付写真3枚目のように、ルマンドの角・肩が本当に3Dで欠けて中の淡い黄金クレープ生地が見える処理
+function chipStick3DAndTexture(localX, localY, severity = 1) {
+  if (!stick) return;
+  const cx = THREE.MathUtils.clamp(localX, -STICK_RX, STICK_RX);
+  const cy = THREE.MathUtils.clamp(localY, -STICK_HALF + 0.06, STICK_HALF - 0.06);
+
+  // 1) 3D頂点を内側へ窪ませてリアルな「欠け跡」を作る
+  const pos = stick.geometry.attributes.position;
+  const rx = 0.13 + Math.min(0.14, severity * 0.04);
+  const ry = 0.16 + Math.min(0.20, severity * 0.05);
+  let touched = false;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    if (vz < -0.02) continue; // 上面〜肩側が欠ける
+    const nd = Math.hypot((vx - cx) / rx, (vy - cy) / ry);
+    if (nd < 1.0) {
+      const dent = (1 - nd * nd) * Math.min(0.085, 0.028 + severity * 0.018);
+      const jag = 0.78 + 0.42 * Math.sin(vx * 45 + vy * 37);
+      pos.setX(i, vx * (1 - dent * 1.15 * jag));
+      pos.setZ(i, Math.max(-0.04, vz - dent * 1.25 * jag));
+      touched = true;
+    }
+  }
+  if (touched) {
+    pos.needsUpdate = true;
+    stick.geometry.computeVertexNormals();
+  }
+
+  // 2) 欠けた部分のテクスチャに淡いバター黄金色のクレープ内層と白い割れ縁を描く
+  const ctx = stickCanvas.getContext('2d');
+  const theta = Math.atan2(0.11, cx || 0.18); // 上面右肩付近は theta ∈ (0, π)
+  const u = ((theta < 0 ? theta + Math.PI * 2 : theta) / (Math.PI * 2));
+  const v = THREE.MathUtils.clamp((cy + STICK_HALF) / STICK_LEN, 0.02, 0.98);
+  const px = u * 512;
+  const py = (1 - v) * 1024;
+  const rw = (16 + Math.random() * 20) * Math.min(1.7, 0.75 + severity * 0.35);
+  const rh = (24 + Math.random() * 36) * Math.min(1.7, 0.75 + severity * 0.35);
+
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate((Math.random() - 0.5) * 0.5);
+  ctx.beginPath();
+  const pts = 9;
+  for (let k = 0; k < pts; k++) {
+    const a = (k / pts) * Math.PI * 2;
+    const rad = 0.68 + 0.38 * Math.sin(k * 2.7 + cy * 9);
+    const x = Math.cos(a) * rw * rad;
+    const y = Math.sin(a) * rh * rad;
+    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#e0be7c'; // 内層の淡い薄焼きクレープ色
+  ctx.fill();
+  // 内部のクレープ重なり筋
+  ctx.save();
+  ctx.clip();
+  for (let l = -3; l <= 3; l++) {
+    ctx.strokeStyle = l % 2 === 0 ? '#b9833e' : '#f1d9a0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-rw, l * 8);
+    ctx.quadraticCurveTo(0, l * 8 + 5, rw, l * 8 - 3);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // ココアコーティングの割れた白い断面縁
+  ctx.strokeStyle = '#dcbaa0';
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+  ctx.restore();
+  if (stickTex) stickTex.needsUpdate = true;
+}
+
 initStickTextures();
 const stickCoatMat = new THREE.MeshPhysicalMaterial({
   map: stickTex,
   bumpMap: stickBumpTex,
-  bumpScale: 0.012,
-  roughness: 0.44,
+  bumpScale: 0.011,
+  roughness: 0.45,
   metalness: 0.0,
-  clearcoat: 0.28,
-  clearcoatRoughness: 0.46,
-  sheen: 0.22,
-  sheenColor: new THREE.Color(0xf3d5be),
+  clearcoat: 0.25,
+  clearcoatRoughness: 0.48,
+  sheen: 0.2,
+  sheenColor: new THREE.Color(0xf2d4bd),
 });
 const endTex = makeCrepeCrossSectionTextures();
 const stickEndMat = new THREE.MeshStandardMaterial({
@@ -540,7 +617,7 @@ const stickEndMat = new THREE.MeshStandardMaterial({
 });
 
 // ---------------------------------------------------------------------------
-// リアル個包装フィルムテクスチャ（透明窓＋白い唐草レース＋紫と金の帯＋薄紫圧着端）
+// 個包装フィルムテクスチャ（表は継ぎ目のない透明唐草＋紫＆金帯＋赤紫ラベンダー圧着端）
 // ---------------------------------------------------------------------------
 function drawArabesqueWindow(g, x0, y0, w, h) {
   g.save();
@@ -548,12 +625,11 @@ function drawArabesqueWindow(g, x0, y0, w, h) {
   g.rect(x0, y0, w, h);
   g.clip();
 
-  g.strokeStyle = 'rgba(255,255,255,0.88)';
-  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.strokeStyle = 'rgba(255,255,255,0.9)';
+  g.fillStyle = 'rgba(255,255,255,0.86)';
   g.lineCap = 'round';
   g.lineJoin = 'round';
 
-  // 左右対称の繊細な唐草スクロール（添付画像の白いレース模様を再現）
   const cols = 4;
   const rows = 5;
   const cw = w / cols;
@@ -568,7 +644,6 @@ function drawArabesqueWindow(g, x0, y0, w, h) {
       g.translate(cx, cy);
       g.scale(sx, sy);
 
-      // 主幹S字スクロール
       g.lineWidth = 4.2;
       g.beginPath();
       g.moveTo(-cw * 0.46, -ch * 0.42);
@@ -577,7 +652,6 @@ function drawArabesqueWindow(g, x0, y0, w, h) {
       g.bezierCurveTo(-cw * 0.02, -ch * 0.34, -cw * 0.06, -ch * 0.10, cw * 0.09, -ch * 0.08);
       g.stroke();
 
-      // 副渦巻き
       g.lineWidth = 3.0;
       g.beginPath();
       g.moveTo(0, ch * 0.18);
@@ -590,7 +664,6 @@ function drawArabesqueWindow(g, x0, y0, w, h) {
       g.bezierCurveTo(cw * 0.45, ch * 0.36, cw * 0.48, ch * 0.50, cw * 0.20, ch * 0.46);
       g.stroke();
 
-      // ティアドロップ葉飾り
       for (const [tx, ty, rot] of [[-cw * 0.32, -ch * 0.26, 0.5], [cw * 0.32, ch * 0.05, -0.8], [0, -ch * 0.38, 1.4]]) {
         g.save();
         g.translate(tx, ty);
@@ -605,8 +678,6 @@ function drawArabesqueWindow(g, x0, y0, w, h) {
       g.restore();
     }
   }
-
-  // 窓の上下縁の細い白ライン
   g.lineWidth = 3.5;
   g.beginPath();
   g.moveTo(x0, y0 + 6); g.lineTo(x0 + w, y0 + 6);
@@ -629,68 +700,68 @@ function makeWrapperTextures() {
   bg.fillStyle = '#808080';
   bg.fillRect(0, 0, W_TEX, H_TEX);
 
-  // 1) ベース：透明セロファン窓（中身がリアルに透けて見える薄いグロス膜）
-  const winTop = Math.round(H_TEX * 0.168);
-  const winBot = Math.round(H_TEX * 0.832);
+  // 1) 透明OPPセロファン窓（表面は継ぎ目のないクリアフィルム）
+  const winTop = Math.round(H_TEX * 0.165);
+  const winBot = Math.round(H_TEX * 0.835);
   const filmGrad = g.createLinearGradient(0, 0, W_TEX, 0);
-  filmGrad.addColorStop(0.0, 'rgba(232,220,246,0.34)');
-  filmGrad.addColorStop(0.18, 'rgba(248,244,255,0.14)');
-  filmGrad.addColorStop(0.5, 'rgba(255,255,255,0.11)');
-  filmGrad.addColorStop(0.82, 'rgba(248,244,255,0.14)');
-  filmGrad.addColorStop(1.0, 'rgba(232,220,246,0.34)');
+  filmGrad.addColorStop(0.0, 'rgba(240,232,250,0.32)');
+  filmGrad.addColorStop(0.16, 'rgba(255,255,255,0.12)');
+  filmGrad.addColorStop(0.5, 'rgba(255,255,255,0.09)');
+  filmGrad.addColorStop(0.84, 'rgba(255,255,255,0.12)');
+  filmGrad.addColorStop(1.0, 'rgba(240,232,250,0.32)');
   g.fillStyle = filmGrad;
   g.fillRect(0, winTop, W_TEX, winBot - winTop);
 
-  // 2) 上下のラベンダー色ピロー圧着シール部（添付画像の淡い藤色フィルム）
-  const drawLavenderEnd = (yStart, yEnd, isTop) => {
+  // 2) 上下端の半透明オーキッド・ラベンダー〜ピンクパープルのヒートシール部（添付写真1・3枚目）
+  const drawCrimpedEnd = (yStart, yEnd, isTop) => {
     const grd = g.createLinearGradient(0, yStart, 0, yEnd);
     if (isTop) {
-      grd.addColorStop(0.0, 'rgba(182,126,222,0.92)');
-      grd.addColorStop(0.75, 'rgba(170,112,214,0.88)');
-      grd.addColorStop(1.0, 'rgba(166,108,210,0.55)');
+      grd.addColorStop(0.0, 'rgba(186,112,214,0.88)');
+      grd.addColorStop(0.72, 'rgba(178,104,210,0.82)');
+      grd.addColorStop(1.0, 'rgba(178,104,210,0.45)');
     } else {
-      grd.addColorStop(0.0, 'rgba(166,108,210,0.55)');
-      grd.addColorStop(0.25, 'rgba(170,112,214,0.88)');
-      grd.addColorStop(1.0, 'rgba(182,126,222,0.92)');
+      grd.addColorStop(0.0, 'rgba(178,104,210,0.45)');
+      grd.addColorStop(0.28, 'rgba(178,104,210,0.82)');
+      grd.addColorStop(1.0, 'rgba(186,112,214,0.88)');
     }
     g.fillStyle = grd;
     g.fillRect(0, yStart, W_TEX, yEnd - yStart);
 
-    // 端の縦方向ヒートシール圧着リブ
-    const crimpY0 = isTop ? yStart : yEnd - Math.round(H_TEX * 0.085);
-    const crimpH = Math.round(H_TEX * 0.085);
+    // 圧着シール端の細かい縦リブ凹凸
+    const crimpY0 = isTop ? yStart : yEnd - Math.round(H_TEX * 0.082);
+    const crimpH = Math.round(H_TEX * 0.082);
     for (let x = 0; x < W_TEX; x += 10) {
-      g.fillStyle = 'rgba(120,66,170,0.22)';
+      g.fillStyle = 'rgba(130,52,168,0.22)';
       g.fillRect(x, crimpY0, 4, crimpH);
-      g.fillStyle = 'rgba(245,230,255,0.22)';
+      g.fillStyle = 'rgba(255,235,255,0.24)';
       g.fillRect(x + 5, crimpY0, 3, crimpH);
-      bg.fillStyle = '#a6a6a6';
+      bg.fillStyle = '#a8a8a8';
       bg.fillRect(x, crimpY0, 4, crimpH);
-      bg.fillStyle = '#5c5c5c';
+      bg.fillStyle = '#585858';
       bg.fillRect(x + 5, crimpY0, 4, crimpH);
     }
   };
-  drawLavenderEnd(0, winTop + 18, true);
-  drawLavenderEnd(winBot - 18, H_TEX, false);
+  drawCrimpedEnd(0, winTop + 16, true);
+  drawCrimpedEnd(winBot - 16, H_TEX, false);
 
-  // 3) 透明窓の上の白い唐草模様（上下2窓）
+  // 3) 白い唐草模様（上下の透明窓）
   const bandTop = Math.round(H_TEX * 0.392);
   const bandBot = Math.round(H_TEX * 0.608);
-  drawArabesqueWindow(g, 28, winTop + 12, W_TEX - 56, bandTop - (winTop + 12));
-  drawArabesqueWindow(g, 28, bandBot, W_TEX - 56, (winBot - 12) - bandBot);
+  drawArabesqueWindow(g, 24, winTop + 10, W_TEX - 48, bandTop - (winTop + 10));
+  drawArabesqueWindow(g, 24, bandBot, W_TEX - 48, (winBot - 10) - bandBot);
 
   // 4) 中央のロイヤルパープル帯 ＋ 上下のメタリックゴールド帯
   const goldH = Math.round(H_TEX * 0.019);
   const drawGoldBand = (y) => {
     const gg = g.createLinearGradient(0, 0, W_TEX, 0);
-    gg.addColorStop(0.0, '#9e7620');
-    gg.addColorStop(0.22, '#e6c45c');
-    gg.addColorStop(0.45, '#fff0a6');
-    gg.addColorStop(0.68, '#d9b146');
-    gg.addColorStop(1.0, '#99701c');
+    gg.addColorStop(0.0, '#9d7720');
+    gg.addColorStop(0.24, '#e7c65a');
+    gg.addColorStop(0.48, '#fff1a8');
+    gg.addColorStop(0.72, '#d8b044');
+    gg.addColorStop(1.0, '#966f1b');
     g.fillStyle = gg;
     g.fillRect(0, y, W_TEX, goldH);
-    g.fillStyle = 'rgba(75,35,10,0.35)';
+    g.fillStyle = 'rgba(70,32,8,0.34)';
     g.fillRect(0, y, W_TEX, 2);
     g.fillRect(0, y + goldH - 2, W_TEX, 2);
   };
@@ -700,38 +771,35 @@ function makeWrapperTextures() {
   const pTop = bandTop + goldH;
   const pH = (bandBot - goldH) - pTop;
   const pg = g.createLinearGradient(0, 0, W_TEX, 0);
-  pg.addColorStop(0.0, 'rgba(66,24,126,0.98)');
-  pg.addColorStop(0.25, 'rgba(95,43,168,0.98)');
-  pg.addColorStop(0.5, 'rgba(110,54,186,0.99)');
-  pg.addColorStop(0.75, 'rgba(95,43,168,0.98)');
-  pg.addColorStop(1.0, 'rgba(66,24,126,0.98)');
+  pg.addColorStop(0.0, 'rgba(68,26,128,0.98)');
+  pg.addColorStop(0.3, 'rgba(98,45,172,0.98)');
+  pg.addColorStop(0.5, 'rgba(112,56,188,0.99)');
+  pg.addColorStop(0.7, 'rgba(98,45,172,0.98)');
+  pg.addColorStop(1.0, 'rgba(68,26,128,0.98)');
   g.fillStyle = pg;
   g.fillRect(0, pTop, W_TEX, pH);
 
-  // 中央紫帯のロゴ＆白唐草飾り（袋の長手方向に沿って配置）
+  // 中央紫帯のロゴ＆白い飾り罫
   g.save();
   g.translate(W_TEX * 0.5, (bandTop + bandBot) * 0.5);
   g.rotate(-Math.PI / 2);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
 
-  // 小さな白サブタイトル
   g.fillStyle = 'rgba(255,255,255,0.95)';
-  g.font = '800 44px "Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif';
-  g.fillText('クレープクッキー', 0, -108);
+  g.font = '800 42px "Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif';
+  g.fillText('クレープクッキー', 0, -106);
 
-  // ゴールドのメインロゴ「ルマンド」
   const lg = g.createLinearGradient(0, -55, 0, 45);
   lg.addColorStop(0, '#fff3ad');
   lg.addColorStop(0.5, '#ebd06b');
   lg.addColorStop(1, '#c89e31');
-  g.fillStyle = 'rgba(30,8,65,0.55)';
-  g.font = '900 108px "Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif';
+  g.fillStyle = 'rgba(28,8,62,0.55)';
+  g.font = '900 106px "Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif';
   g.fillText('ルマンド', 4, -8);
   g.fillStyle = lg;
   g.fillText('ルマンド', 0, -12);
 
-  // ロゴ下の白いシンメトリー飾り罫
   g.strokeStyle = 'rgba(255,255,255,0.9)';
   g.lineWidth = 4;
   for (const s of [-1, 1]) {
@@ -751,37 +819,26 @@ function makeWrapperTextures() {
   }
   g.restore();
 
-  // 5) 合掌貼り（中央の縦背割りシール線: u = 0.5）— 縦開けの目印にもなるリアルな重ね目
-  const seamGrad = g.createLinearGradient(W_TEX * 0.465, 0, W_TEX * 0.535, 0);
-  seamGrad.addColorStop(0.0, 'rgba(110,52,175,0)');
-  seamGrad.addColorStop(0.35, 'rgba(118,58,184,0.34)');
-  seamGrad.addColorStop(0.5, 'rgba(92,38,156,0.52)');
-  seamGrad.addColorStop(0.65, 'rgba(255,255,255,0.28)');
-  seamGrad.addColorStop(1.0, 'rgba(110,52,175,0)');
-  g.fillStyle = seamGrad;
-  g.fillRect(W_TEX * 0.46, 0, W_TEX * 0.08, H_TEX);
-
-  // 6) フィルムの自然なシワ・首元のギャザーをバンプマップに描く
-  for (let i = 0; i < 160; i++) {
+  // 5) OPPフィルムの微細なシワと首元の絞りヒダ（バンプマップ）
+  for (let i = 0; i < 150; i++) {
     const x = Math.random() * W_TEX;
     const y = Math.random() * H_TEX;
-    const len = 80 + Math.random() * 260;
+    const len = 70 + Math.random() * 240;
     const ang = (Math.random() - 0.5) * 0.35 + Math.PI / 2;
-    bg.strokeStyle = Math.random() < 0.5 ? 'rgba(195,195,195,0.16)' : 'rgba(65,65,65,0.16)';
-    bg.lineWidth = 2 + Math.random() * 6;
+    bg.strokeStyle = Math.random() < 0.5 ? 'rgba(196,196,196,0.16)' : 'rgba(64,64,64,0.16)';
+    bg.lineWidth = 2 + Math.random() * 5.5;
     bg.beginPath();
     bg.moveTo(x, y);
     bg.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
     bg.stroke();
   }
-  // 首元の絞りシワ
   for (const ny of [winTop, winBot]) {
     for (let k = -6; k <= 6; k++) {
-      bg.strokeStyle = k % 2 === 0 ? 'rgba(215,215,215,0.32)' : 'rgba(50,50,50,0.32)';
+      bg.strokeStyle = k % 2 === 0 ? 'rgba(218,218,218,0.34)' : 'rgba(48,48,48,0.34)';
       bg.lineWidth = 5;
       bg.beginPath();
       bg.moveTo(W_TEX * 0.5 + k * 28, ny - 55);
-      bg.lineTo(W_TEX * 0.5 + k * 68, ny + 55);
+      bg.lineTo(W_TEX * 0.5 + k * 66, ny + 55);
       bg.stroke();
     }
   }
@@ -789,8 +846,7 @@ function makeWrapperTextures() {
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
-  const bump = new THREE.CanvasTexture(b);
-  return { map, bump };
+  return { map, bump: new THREE.CanvasTexture(b) };
 }
 
 const wrapTex = makeWrapperTextures();
@@ -801,11 +857,11 @@ const wrapperTopMat = new THREE.MeshPhysicalMaterial({
   transparent: true,
   depthWrite: false,
   side: THREE.DoubleSide,
-  roughness: 0.16,
+  roughness: 0.13,
   metalness: 0.08,
   clearcoat: 1.0,
-  clearcoatRoughness: 0.08,
-  reflectivity: 0.9,
+  clearcoatRoughness: 0.06,
+  reflectivity: 0.94,
 });
 const wrapperBottomMat = new THREE.MeshPhysicalMaterial({
   map: wrapTex.map,
@@ -814,55 +870,59 @@ const wrapperBottomMat = new THREE.MeshPhysicalMaterial({
   transparent: true,
   depthWrite: false,
   side: THREE.DoubleSide,
-  roughness: 0.24,
+  roughness: 0.22,
   metalness: 0.05,
-  clearcoat: 0.7,
+  clearcoat: 0.75,
 });
 
 // ---------------------------------------------------------------------------
-// パラメトリック3D個包装メッシュ（縦裂きでリアルタイムに左右へ観音開き変形）
+// パラメトリック3D個包装：
+//   1) bottomWrapMesh : 下側フィルム
+//   2) sleeveMesh     : 左〜中央の本体筒スリーブ（裂いた後もルマンドを包んだまま残る！）
+//   3) stripMesh      : 右寄りのギザギザ谷間から縦に裂かれて右下へ垂れ下がる細いフィルム帯！
 // ---------------------------------------------------------------------------
-const NY = 128;   // 長手方向の分割（ギザギザ端〜胴体〜ギザギザ端）
-const NX = 22;    // 片側フラップの横分割
+const NY = 132;
+const NX_SLEEVE = 26;
+const NX_STRIP = 14;
 
 function smoothstep(a, b, x) {
   const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 }
 
-// 各 y 位置での袋の半幅（胴体→首のくびれ→上下端の扇状フレア）
 function bagHalfWidth(y) {
   const ay = Math.abs(y);
   if (ay <= 2.02) return HW_BODY;
-  if (ay <= 2.28) {
-    const t = smoothstep(2.02, 2.28, ay);
-    return THREE.MathUtils.lerp(HW_BODY, HW_NECK, t);
-  }
-  const t = smoothstep(2.28, BAG_HALF_LEN, ay);
-  return THREE.MathUtils.lerp(HW_NECK, HW_FIN, t);
+  if (ay <= 2.28) return THREE.MathUtils.lerp(HW_BODY, HW_NECK, smoothstep(2.02, 2.28, ay));
+  return THREE.MathUtils.lerp(HW_NECK, HW_FIN, smoothstep(2.28, BAG_HALF_LEN, ay));
 }
 
-// 各 y 位置でのピロー膨らみ高さ
 function bagHeightZ(y) {
   const ay = Math.abs(y);
   if (ay <= 1.96) return HZ_BODY;
-  const t = smoothstep(1.96, NECK_END, ay);
-  return THREE.MathUtils.lerp(HZ_BODY, 0.022, t);
+  return THREE.MathUtils.lerp(HZ_BODY, 0.02, smoothstep(1.96, NECK_END, ay));
 }
 
-// 各 y 位置での外縁のテーブルからの高さ
 function bagEdgeZ(y) {
-  const ay = Math.abs(y);
-  const t = smoothstep(1.96, NECK_END, ay);
-  return THREE.MathUtils.lerp(0.11, 0.03, t);
+  return THREE.MathUtils.lerp(0.105, 0.028, smoothstep(1.96, NECK_END, Math.abs(y)));
 }
 
-// 上下端のギザギザ（ピンキングカット）
+// ピンキング（ギザギザ）端：11山の谷間がちょうど u ≈ 0.727 (9/11 - 0.5/11) 付近に来る
 function endZigzagOffset(uNorm) {
   const teeth = 11;
   const ph = uNorm * teeth;
   const tri = 1 - Math.abs(((ph % 1) * 2) - 1);
-  return tri * 0.055;
+  return tri * 0.06;
+}
+
+function closedTopPoint(u, yBase) {
+  const hw = bagHalfWidth(yBase);
+  const hz = bagHeightZ(yBase);
+  const ez = bagEdgeZ(yBase);
+  const x = (2 * u - 1) * hw;
+  const arch = Math.pow(Math.max(0, Math.sin(u * Math.PI)), 0.78);
+  const z = ez + hz * arch;
+  return { x, z, hw, hz, ez };
 }
 
 function createGridGeometry(nx, ny) {
@@ -889,16 +949,16 @@ function createGridGeometry(nx, ny) {
 
 const bag = new THREE.Group();
 bag.rotation.x = -Math.PI / 2;
-bag.position.y = 0.008;
+bag.position.y = 0.012;
 scene.add(bag);
 
 let stick = null;
 let bottomWrapMesh = null;
-let leftFlapMesh = null;
-let rightFlapMesh = null;
+let sleeveMesh = null;
+let stripMesh = null;
 
 function buildSceneMeshes() {
-  [stick, bottomWrapMesh, leftFlapMesh, rightFlapMesh].forEach((m) => {
+  [stick, bottomWrapMesh, sleeveMesh, stripMesh].forEach((m) => {
     if (!m) return;
     m.parent?.remove(m);
     m.geometry?.dispose();
@@ -910,7 +970,7 @@ function buildSceneMeshes() {
   stick.rotation.set(0, 0, 0);
   bag.add(stick);
 
-  // 底面フィルム（テーブルに敷かれる下半分）
+  // 裏面（下側）フィルム（背面の合掌貼り重ね目は裏側にある）
   const botGeo = createGridGeometry(20, NY);
   {
     const pos = botGeo.attributes.position;
@@ -926,7 +986,7 @@ function buildSceneMeshes() {
         const x = (-1 + 2 * un) * hw;
         const zig = j === 0 ? endZigzagOffset(un) : j === NY ? -endZigzagOffset(un) : 0;
         const y = yBase + zig;
-        const z = 0.008 + (ez - 0.008) * Math.pow(Math.abs(un - 0.5) * 2, 1.8);
+        const z = 0.01 + (ez - 0.01) * Math.pow(Math.abs(un - 0.5) * 2, 1.8);
         pos.array[k++] = x;
         pos.array[k++] = y;
         pos.array[k++] = z;
@@ -940,87 +1000,101 @@ function buildSceneMeshes() {
   bottomWrapMesh.renderOrder = 1;
   bag.add(bottomWrapMesh);
 
-  leftFlapMesh = new THREE.Mesh(createGridGeometry(NX, NY), wrapperTopMat);
-  rightFlapMesh = new THREE.Mesh(createGridGeometry(NX, NY), wrapperTopMat);
-  leftFlapMesh.renderOrder = 2;
-  rightFlapMesh.renderOrder = 2;
-  bag.add(leftFlapMesh, rightFlapMesh);
+  sleeveMesh = new THREE.Mesh(createGridGeometry(NX_SLEEVE, NY), wrapperTopMat);
+  stripMesh = new THREE.Mesh(createGridGeometry(NX_STRIP, NY), wrapperTopMat);
+  sleeveMesh.renderOrder = 2;
+  stripMesh.renderOrder = 3;
+  bag.add(sleeveMesh, stripMesh);
 
   updateWrapperDeformation();
 }
 
 // ---------------------------------------------------------------------------
-// 縦裂きガイド表示（上端センターから下向きの繊細なガイド）
+// 開封ガイド表示（上端ギザギザの右寄り谷間 ▼ と理想の細帯ライン）
 // ---------------------------------------------------------------------------
 const guide = new THREE.Group();
 {
   const pts = [
-    new THREE.Vector3(0, BAG_HALF_LEN + 0.04, HZ_BODY + 0.08),
-    new THREE.Vector3(0, -BAG_HALF_LEN - 0.04, HZ_BODY + 0.08),
+    new THREE.Vector3(IDEAL_TEAR_X, BAG_HALF_LEN + 0.04, HZ_BODY + 0.07),
+    new THREE.Vector3(IDEAL_TEAR_X, -BAG_HALF_LEN - 0.04, HZ_BODY + 0.07),
   ];
   const line = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints(pts),
-    new THREE.LineDashedMaterial({ color: 0xfff8e7, dashSize: 0.11, gapSize: 0.09, transparent: true, opacity: 0.72 })
+    new THREE.LineDashedMaterial({ color: 0xfff8e7, dashSize: 0.1, gapSize: 0.09, transparent: true, opacity: 0.72 })
   );
   line.computeLineDistances();
   guide.add(line);
 
-  // 下向き矢印マーカー（▼）
   const arrowShape = new THREE.Shape();
-  arrowShape.moveTo(-0.14, 0.16);
-  arrowShape.lineTo(0.14, 0.16);
-  arrowShape.lineTo(0, -0.10);
+  arrowShape.moveTo(-0.12, 0.15);
+  arrowShape.lineTo(0.12, 0.15);
+  arrowShape.lineTo(0, -0.09);
   arrowShape.closePath();
   const arrow = new THREE.Mesh(
     new THREE.ShapeGeometry(arrowShape),
     new THREE.MeshBasicMaterial({ color: 0xffe082, side: THREE.DoubleSide })
   );
-  arrow.position.set(0, BAG_HALF_LEN + 0.34, 0.12);
+  arrow.position.set(IDEAL_TEAR_X, BAG_HALF_LEN + 0.30, 0.12);
   arrow.name = 'arrow';
   guide.add(arrow);
 }
 bag.add(guide);
 
 // ---------------------------------------------------------------------------
-// リアルな薄焼きクレープ片・ココア片パーティクル
+// リアルな不規則クレープ破片（添付写真3枚目の淡い黄金クレープ片＆ミルキーココア片）
 // ---------------------------------------------------------------------------
-function makeFlakeGeometry() {
-  // わずかに反った薄いクレープ破片
-  const g = new THREE.PlaneGeometry(0.11, 0.075, 3, 2);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i);
-    const y = p.getY(i);
-    p.setZ(i, (x * x * 1.8 + y * y) * 0.9);
-  }
-  g.computeVertexNormals();
-  return g;
+function makeWaferShardGeometries() {
+  return [0, 1, 2].map((seed) => {
+    const shape = new THREE.Shape();
+    const n = 7;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const r = (0.048 + 0.024 * Math.sin(k * 2.3 + seed * 1.9)) * (k % 2 === 0 ? 1.2 : 0.82);
+      const x = Math.cos(a) * r * 1.25;
+      const y = Math.sin(a) * r * 0.88;
+      if (k === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.011, bevelEnabled: false, curveSegments: 2 });
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i);
+      const y = p.getY(i);
+      p.setZ(i, p.getZ(i) + (x * x * 1.7 + y * 0.12) * 0.8);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  });
 }
-const flakeGeo = makeFlakeGeometry();
+const shardGeos = makeWaferShardGeometries();
 const flakeMats = [
-  new THREE.MeshStandardMaterial({ color: 0xd49653, roughness: 0.75, side: THREE.DoubleSide }), // 黄金クレープ層
-  new THREE.MeshStandardMaterial({ color: 0xe3b176, roughness: 0.78, side: THREE.DoubleSide }), // 薄焼き内層
-  new THREE.MeshStandardMaterial({ color: 0xbe8b6d, roughness: 0.55, side: THREE.DoubleSide }), // ココアクリーム片
-  new THREE.MeshStandardMaterial({ color: 0x9f6b4c, roughness: 0.62, side: THREE.DoubleSide }), // 濃いココア片
+  new THREE.MeshStandardMaterial({ color: 0xe6c785, roughness: 0.74, side: THREE.DoubleSide }), // 淡いバター黄金クレープ片
+  new THREE.MeshStandardMaterial({ color: 0xd6ad66, roughness: 0.76, side: THREE.DoubleSide }), // 焼き色クレープ片
+  new THREE.MeshStandardMaterial({ color: 0xba8768, roughness: 0.52, side: THREE.DoubleSide }), // ミルキーココア掛け片
+  new THREE.MeshStandardMaterial({ color: 0xa67355, roughness: 0.58, side: THREE.DoubleSide }), // ココア層片
 ];
 const crumbs = [];
-const MAX_CRUMBS = 480;
+const MAX_CRUMBS = 460;
 
 function spawnCrumb(worldPos, big = false) {
-  const m = new THREE.Mesh(flakeGeo, flakeMats[(Math.random() * flakeMats.length) | 0]);
-  const s = (big ? 1.35 : 0.55) + Math.random() * (big ? 1.15 : 0.75);
-  m.scale.set(s * (0.7 + Math.random() * 0.7), s * (0.6 + Math.random() * 0.8), s);
+  const geo = shardGeos[(Math.random() * shardGeos.length) | 0];
+  const mat = flakeMats[(Math.random() * flakeMats.length) | 0];
+  const m = new THREE.Mesh(geo, mat);
+  const s = (big ? 1.55 : 0.6) + Math.random() * (big ? 1.35 : 0.75);
+  m.scale.set(s * (0.8 + Math.random() * 0.5), s * (0.75 + Math.random() * 0.55), s * 0.85);
   m.position.copy(worldPos);
   m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
   m.castShadow = true;
+  m.receiveShadow = true;
+  // 右側の裂け目から皿の上へこぼれ落ちる初速
   m.userData.v = new THREE.Vector3(
-    (Math.random() - 0.5) * 1.8,
-    0.7 + Math.random() * 1.6,
-    (Math.random() - 0.5) * 1.8
+    0.25 + (Math.random() - 0.35) * 1.6,
+    0.55 + Math.random() * 1.3,
+    (Math.random() - 0.5) * 1.5
   );
-  m.userData.w = new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+  m.userData.w = new THREE.Vector3((Math.random() - 0.5) * 13, (Math.random() - 0.5) * 13, (Math.random() - 0.5) * 13);
   m.userData.flutter = Math.random() * Math.PI * 2;
-  m.userData.h = 0.006 + Math.random() * 0.01;
+  m.userData.h = 0.012 + Math.random() * 0.012;
   scene.add(m);
   crumbs.push(m);
   if (crumbs.length > MAX_CRUMBS) scene.remove(crumbs.shift());
@@ -1035,28 +1109,30 @@ function updateCrumbs(dt, tSec) {
   for (const c of crumbs) {
     if (c.userData.rest) continue;
     const v = c.userData.v;
-    // 薄いクレープ片ならではの空気抵抗でひらひら舞い落ちる
-    v.y -= 7.6 * dt;
-    v.x += Math.sin(tSec * 9 + c.userData.flutter) * 0.45 * dt;
-    v.multiplyScalar(1 - 0.9 * dt);
+    v.y -= 8.0 * dt;
+    v.x += Math.sin(tSec * 9 + c.userData.flutter) * 0.38 * dt;
+    v.multiplyScalar(1 - 0.85 * dt);
     c.position.addScaledVector(v, dt);
     c.rotation.x += c.userData.w.x * dt;
     c.rotation.y += c.userData.w.y * dt;
     c.rotation.z += c.userData.w.z * dt;
-    if (c.position.y <= c.userData.h) {
-      c.position.y = c.userData.h;
-      v.y *= -0.15;
-      v.x *= 0.45;
-      v.z *= 0.45;
-      c.rotation.x = Math.PI / 2 + (Math.random() - 0.5) * 0.18;
-      c.rotation.y = 0;
+    const rDish = Math.hypot(c.position.x / 0.92, c.position.z / 1.08);
+    const dishY = rDish > 2.55 ? Math.min(0.12, (rDish - 2.55) * 0.09) : 0.0;
+    const floorY = dishY + c.userData.h;
+    if (c.position.y <= floorY) {
+      c.position.y = floorY;
+      v.y *= -0.14;
+      v.x *= 0.42;
+      v.z *= 0.42;
+      c.rotation.x = Math.PI / 2 + (Math.random() - 0.5) * 0.16;
+      c.rotation.y = (Math.random() - 0.5) * 0.2;
       c.userData.rest = true;
     }
   }
 }
 
 // ---------------------------------------------------------------------------
-// サウンド（フィルムが裂けるシャリッ音・クレープのパリパリ音）
+// サウンド（OPPフィルムのピリピリ裂け音・クレープ欠け音）
 // ---------------------------------------------------------------------------
 let audio = null;
 let muted = localStorage.getItem('rumando-muted') === '1';
@@ -1096,18 +1172,20 @@ function tone(freq, dur, gain = 0.12, type = 'sine') {
 }
 
 // ---------------------------------------------------------------------------
-// ゲーム状態（path は上から下へ: { y: +3.15 → -3.15, x: 左右ズレ }）
+// ゲーム状態
 // ---------------------------------------------------------------------------
 const state = {
-  phase: 'idle', // idle | tear | opening | pull | finish | result
+  phase: 'idle',            // idle | tear | opening | pull | finish | result
   damage: 0,
   pendingCrumbs: 0,
   startTime: 0,
   endTime: 0,
   dragging: false,
-  path: [],                 // [{ y, x }] y は降順（+3.15 → -3.15）
+  path: [],                 // [{ y, x }] 上(+3.15)から下(-3.15)への裂け目軌跡
   tearY: BAG_HALF_LEN + 0.01,
-  openBoost: 1.0,           // 縦に裂き終えたあと完全に観音開きになる係数
+  peelAngle: 0.56,          // 右下へ引き剥がす帯の角度(rad): ~32°右向き（添付写真3枚目の帯の角度）
+  stripSnapped: false,      // 途中で右端へ抜けてちぎれたか
+  openedRatio: 1.0,         // 何割まで縦に開けられたか
   lastTime: 0,
   speed: 0,
   driftA: 0, driftF: 0, driftP: 0,
@@ -1119,7 +1197,8 @@ const state = {
   straightness: 1,
   lastSound: 0,
   lastChip: 0,
-  warnedOffCenter: 0,
+  warnedInward: 0,
+  warnedOutward: 0,
   warnedFast: 0,
 };
 
@@ -1127,39 +1206,38 @@ function integrity() {
   return Math.max(0, 100 - state.damage);
 }
 
-function addDamage(amount, worldPos, big = false, stickLocalY = null) {
+function addDamage(amount, worldPos, big = false, chipPos = null) {
   if (amount <= 0) return;
   state.damage += amount;
   state.pendingCrumbs += amount;
   let spawned = 0;
-  while (state.pendingCrumbs >= 0.32 && spawned < 12) {
-    state.pendingCrumbs -= 0.32;
-    spawnCrumb(worldPos, big && Math.random() < 0.45);
+  while (state.pendingCrumbs >= 0.34 && spawned < 11) {
+    state.pendingCrumbs -= 0.34;
+    spawnCrumb(worldPos, big && Math.random() < 0.5);
     spawned++;
   }
   const now = performance.now();
-  if (stickLocalY !== null && Math.abs(stickLocalY) < STICK_HALF && now - state.lastChip > 85 && amount > 0.12) {
-    chipStickTexture(stickLocalY, amount);
+  if (chipPos && Math.abs(chipPos.y) < STICK_HALF && now - state.lastChip > 95 && amount > 0.14) {
+    chipStick3DAndTexture(chipPos.x, chipPos.y, amount);
     state.lastChip = now;
   }
   if (now - state.lastSound > 80) {
-    // サクッ・パリッという高域クラック音
-    noise(0.045, 3400 + Math.random() * 1800, 0.22, 3.2);
+    noise(0.048, 3300 + Math.random() * 1700, 0.22, 3.0);
     state.lastSound = now;
   }
 }
 
 function driftAtY(y) {
   const d = BAG_HALF_LEN - y;
-  return state.driftA * (Math.sin(state.driftF * d + state.driftP) - Math.sin(state.driftP));
+  // OPPフィルムは外側の端へ逃げやすいリアルな性質＋ランダムうねり
+  return 0.025 * Math.sin(d * 0.9) + state.driftA * (Math.sin(state.driftF * d + state.driftP) - Math.sin(state.driftP));
 }
 
 function tearXAtY(y) {
   const path = state.path;
-  if (!path.length) return 0;
+  if (!path.length) return IDEAL_TEAR_X;
   if (y >= path[0].y) return path[0].x;
   for (let i = 1; i < path.length; i++) {
-    // path[i].y は降順
     if (path[i].y <= y) {
       const a = path[i - 1];
       const b = path[i];
@@ -1171,98 +1249,133 @@ function tearXAtY(y) {
 }
 
 // ---------------------------------------------------------------------------
-// 3D フィルム観音開きメッシュのリアルタイム頂点更新
+// 3D 個包装メッシュ更新：
+//   ・sleeveMesh（左側〜裂け目までの本体筒）は観音開きせず、そのままルマンドを包んで残る！
+//   ・stripMesh（裂け目〜右端までの細帯）だけが裂け目先端で折り返し、右下のお皿の上へ垂れ下がる！
 // ---------------------------------------------------------------------------
 function updateWrapperDeformation() {
-  if (!leftFlapMesh || !rightFlapMesh) return;
-  const lPos = leftFlapMesh.geometry.attributes.position;
-  const lUv = leftFlapMesh.geometry.attributes.uv;
-  const rPos = rightFlapMesh.geometry.attributes.position;
-  const rUv = rightFlapMesh.geometry.attributes.uv;
+  if (!sleeveMesh || !stripMesh) return;
+  const sPos = sleeveMesh.geometry.attributes.position;
+  const sUv = sleeveMesh.geometry.attributes.uv;
+  const rPos = stripMesh.geometry.attributes.position;
+  const rUv = stripMesh.geometry.attributes.uv;
 
-  let kl = 0, ul = 0, kr = 0, ur = 0;
+  const tipY = THREE.MathUtils.clamp(state.tearY, -BAG_HALF_LEN, BAG_HALF_LEN);
+  const tipX = tearXAtY(tipY);
+  const tipHw = bagHalfWidth(tipY);
+  const tipU = THREE.MathUtils.clamp(0.5 + tipX / (2 * tipHw), 0.14, 0.995);
+
+  // 剥がれたリボン帯が伸びていく方向（右下方向: 添付写真3枚目のアングル）
+  const alpha = state.peelAngle;
+  const dirX = Math.sin(alpha);
+  const dirY = -Math.cos(alpha);
+  const normX = Math.cos(alpha);
+  const normY = Math.sin(alpha);
+
+  // 途中でちぎれた後はリボン片が少し右横のお皿の上に落ちる
+  const snapSlideX = state.stripSnapped ? 0.22 : 0.0;
+  const snapSlideY = state.stripSnapped ? -0.14 : 0.0;
+
+  let ks = 0, us = 0, kr = 0, ur = 0;
 
   for (let j = 0; j <= NY; j++) {
     const vn = j / NY;
     const yBase = -BAG_HALF_LEN + vn * BAG_HALF_LEN * 2;
     const hw = bagHalfWidth(yBase);
-    const hz = bagHeightZ(yBase);
-    const ez = bagEdgeZ(yBase);
-
     const isTorn = yBase >= state.tearY;
-    const seamX = isTorn || Math.abs(yBase - state.tearY) < 0.08
-      ? THREE.MathUtils.clamp(tearXAtY(yBase), -hw * 0.78, hw * 0.78)
-      : 0;
 
-    // 裂け目の先端でV字に開き、通過した後ろ側ほど左右に大きくカールして観音開きになる
-    const rawOpen = isTorn ? smoothstep(0, 0.95, yBase - state.tearY) * state.openBoost : 0;
-    const openAmt = Math.min(1.28, rawOpen);
-
-    // 左フラップ（外縁 -hw → 裂け目 seamX）
-    const spanL = seamX - (-hw);
-    for (let i = 0; i <= NX; i++) {
-      const s = i / NX; // 0=左外縁, 1=中央裂け目
-      const xClosed = -hw + spanL * s;
-      const uTex = THREE.MathUtils.clamp((xClosed / hw) * 0.5 + 0.5, 0, 1);
-      const zig = j === 0 ? endZigzagOffset(uTex) : j === NY ? -endZigzagOffset(uTex) : 0;
-      const y = yBase + zig;
-
-      // 閉じている時のピロー断面＋中央背割りフィン（合掌貼り）の立ち上がり
-      const finLip = (1 - Math.min(1, openAmt * 2.5)) * 0.042 * Math.pow(s, 12);
-      const zClosed = ez + hz * Math.sin(s * Math.PI * 0.5) + finLip;
-
-      // 開いた時の外向きカール（左ヒンジ -hw を軸に外側テーブル面へ開く）
-      const ang = openAmt * (1.75 + 0.42 * s);
-      const radius = spanL * s;
-      const xOpen = -hw - Math.sin(ang * 0.62) * radius * 0.88 + Math.cos(ang) * radius * 0.12;
-      const zOpen = Math.max(0.014, ez * (1 - 0.55 * openAmt) + Math.sin(s * Math.PI) * 0.11 * openAmt + (1 - Math.cos(ang * 0.5)) * 0.03);
-
-      const mix = smoothstep(0, 1, Math.min(1, openAmt));
-      lPos.array[kl++] = THREE.MathUtils.lerp(xClosed, xOpen, mix);
-      lPos.array[kl++] = y;
-      lPos.array[kl++] = THREE.MathUtils.lerp(zClosed, zOpen, mix);
-
-      lUv.array[ul++] = uTex;
-      lUv.array[ul++] = vn;
+    let uSplit;
+    if (isTorn) {
+      const xSplit = tearXAtY(yBase);
+      uSplit = THREE.MathUtils.clamp(0.5 + xSplit / (2 * hw), 0.14, 0.992);
+    } else {
+      // 未開封領域ではスリーブと帯が tipU でピタッと閉じた1本の筒になる（ちぎれた後はスリーブ単独で100%閉じる）
+      uSplit = state.stripSnapped ? 1.0 : tipU;
     }
 
-    // 右フラップ（裂け目 seamX → 外縁 +hw：左フラップと同じ +X 順で法線と接線空間を一致させる）
-    const spanR = hw - seamX;
-    for (let i = 0; i <= NX; i++) {
-      const s = 1 - i / NX; // 1=中央裂け目, 0=右外縁
-      const xClosed = hw - spanR * s;
-      const uTex = THREE.MathUtils.clamp((xClosed / hw) * 0.5 + 0.5, 0, 1);
-      const zig = j === 0 ? endZigzagOffset(uTex) : j === NY ? -endZigzagOffset(uTex) : 0;
+    // 1) sleeveMesh（左端 u=0 〜 裂け目 u=uSplit）：袋としてその場に残る！
+    for (let i = 0; i <= NX_SLEEVE; i++) {
+      const t = i / NX_SLEEVE;
+      const u = uSplit * t;
+      const cp = closedTopPoint(u, yBase);
+      const zig = j === 0 ? endZigzagOffset(u) : j === NY ? -endZigzagOffset(u) : 0;
       const y = yBase + zig;
 
-      const finLip = (1 - Math.min(1, openAmt * 2.5)) * 0.042 * Math.pow(s, 12);
-      const zClosed = ez + hz * Math.sin(s * Math.PI * 0.5) + finLip;
+      // 裂けた切り口（t → 1）のフィルム端だけがテンション解放でほんの1〜2mmだけ浮く（観音開きにはならない）
+      const tornMask = isTorn ? smoothstep(0, 0.2, yBase - state.tearY) : 0;
+      const edgeRelaxZ = tornMask * 0.022 * Math.pow(t, 5);
+      const edgeRelaxX = -tornMask * 0.015 * Math.pow(t, 6);
 
-      const ang = openAmt * (1.75 + 0.42 * s);
-      const radius = spanR * s;
-      const xOpen = hw + Math.sin(ang * 0.62) * radius * 0.88 - Math.cos(ang) * radius * 0.12;
-      const zOpen = Math.max(0.014, ez * (1 - 0.55 * openAmt) + Math.sin(s * Math.PI) * 0.11 * openAmt + (1 - Math.cos(ang * 0.5)) * 0.03);
+      sPos.array[ks++] = cp.x + edgeRelaxX;
+      sPos.array[ks++] = y;
+      sPos.array[ks++] = cp.z + edgeRelaxZ;
+      sUv.array[us++] = u;
+      sUv.array[us++] = vn;
+    }
 
-      const mix = smoothstep(0, 1, Math.min(1, openAmt));
-      rPos.array[kr++] = THREE.MathUtils.lerp(xClosed, xOpen, mix);
-      rPos.array[kr++] = y;
-      rPos.array[kr++] = THREE.MathUtils.lerp(zClosed, zOpen, mix);
+    // 2) stripMesh（裂け目 u=uSplit 〜 右端 u=1）：裂け目から右下へ折り返してピリピリ剥がれる細い帯！
+    for (let i = 0; i <= NX_STRIP; i++) {
+      const t = i / NX_STRIP; // 0=裂け目側, 1=右外縁
+      const u = THREE.MathUtils.lerp(uSplit, 1.0, t);
+      const cp = closedTopPoint(u, yBase);
+      const zig = j === 0 ? endZigzagOffset(u) : j === NY ? -endZigzagOffset(u) : 0;
+      const yClosed = yBase + zig;
 
-      rUv.array[ur++] = uTex;
+      if (!isTorn) {
+        if (state.stripSnapped) {
+          const cpSnap = closedTopPoint(1.0, tipY);
+          rPos.array[kr++] = cpSnap.x + snapSlideX;
+          rPos.array[kr++] = tipY + snapSlideY;
+          rPos.array[kr++] = cpSnap.z;
+        } else {
+          rPos.array[kr++] = cp.x;
+          rPos.array[kr++] = yClosed;
+          rPos.array[kr++] = cp.z;
+        }
+      } else {
+        const d = yBase - state.tearY; // 裂け目先端からの剥がれ長さ
+        const stripW = Math.max(0.015, (1.0 - uSplit) * 2 * hw);
+        // 裂け目先端での接続基準点
+        const cpHinge = closedTopPoint(THREE.MathUtils.lerp(tipU, 1.0, t), tipY);
+
+        // 折り返しヒンジ（半径 ~0.055 で180°折り返し、右下方向へ皿の上に垂れる）
+        const bendLen = 0.18;
+        const bendT = smoothstep(0, bendLen, d);
+        const across = (t - 0.35) * stripW;
+        const ribbonDist = Math.max(0, d - bendLen * 0.42) + zig;
+
+        // 剥がれた帯はわずかに自然なカール・ねじれを伴いながらお皿の上に横たわる
+        const twist = Math.sin(d * 1.35) * 0.16 * bendT;
+        const xFlat = (tipX + stripW * 0.32 + snapSlideX) + dirX * ribbonDist + normX * across * Math.cos(twist);
+        const yFlat = (tipY + snapSlideY) + dirY * ribbonDist + normY * across * Math.cos(twist);
+        const archOver = Math.sin(Math.min(1, d / bendLen) * Math.PI) * 0.085;
+        const plateWave = 0.032 + 0.018 * Math.sin(d * 2.6 + t * 1.4) + Math.abs(Math.sin(twist)) * 0.03;
+        const zFlat = THREE.MathUtils.lerp(cpHinge.z + archOver, plateWave, smoothstep(0.06, 0.65, d));
+
+        const xHinge = cpHinge.x + snapSlideX;
+        const yHinge = tipY + d * 0.12 + snapSlideY;
+        const zHinge = cpHinge.z + archOver;
+
+        rPos.array[kr++] = THREE.MathUtils.lerp(xHinge, xFlat, bendT);
+        rPos.array[kr++] = THREE.MathUtils.lerp(yHinge, yFlat, bendT);
+        rPos.array[kr++] = THREE.MathUtils.lerp(zHinge, zFlat, bendT);
+      }
+
+      rUv.array[ur++] = u;
       rUv.array[ur++] = vn;
     }
   }
 
-  lPos.needsUpdate = true;
-  lUv.needsUpdate = true;
+  sPos.needsUpdate = true;
+  sUv.needsUpdate = true;
   rPos.needsUpdate = true;
   rUv.needsUpdate = true;
-  leftFlapMesh.geometry.computeVertexNormals();
-  rightFlapMesh.geometry.computeVertexNormals();
+  sleeveMesh.geometry.computeVertexNormals();
+  stripMesh.geometry.computeVertexNormals();
 }
 
 // ---------------------------------------------------------------------------
-// 入力処理（袋ローカル平面へのレイキャスト）
+// ポインター入力
 // ---------------------------------------------------------------------------
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
@@ -1283,7 +1396,7 @@ function pointerToLocal(ev, zLocal = 0.25) {
   return hit ? bag.worldToLocal(hit) : null;
 }
 
-function localToWorld(x, y, z = 0.32) {
+function localToWorld(x, y, z = 0.30) {
   return bag.localToWorld(new THREE.Vector3(x, y, z));
 }
 
@@ -1296,15 +1409,20 @@ canvas.addEventListener('pointerdown', (ev) => {
   if (state.phase === 'tear') {
     const last = state.path[state.path.length - 1];
     const near = state.path.length === 0
-      ? p.y > BAG_HALF_LEN - 1.15 && Math.abs(p.x) < 0.85
-      : Math.hypot((p.x - last.x) * 1.1, p.y - last.y) < 0.95;
+      ? p.y > BAG_HALF_LEN - 1.15 && p.x > -0.25 && p.x < HW_FIN + 0.45
+      : Math.hypot((p.x - last.x) * 0.85, p.y - last.y) < 1.1;
     if (!near) {
-      toast(state.path.length === 0 ? '上端のシール中央（▼）から下へ引いてね' : '裂け目の続きから下へ引いてね');
+      toast(state.path.length === 0 ? '上端右寄りのギザギザ（▼）から下へ引いてね' : '裂け目の続きから下へ引いてね');
       return;
     }
     if (!state.startTime) state.startTime = performance.now();
     if (state.path.length === 0) {
-      state.path.push({ y: BAG_HALF_LEN, x: THREE.MathUtils.clamp(p.x * 0.35, -0.1, 0.1) });
+      const startX = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(IDEAL_TEAR_X, p.x, 0.45),
+        0.05,
+        HW_FIN - 0.10
+      );
+      state.path.push({ y: BAG_HALF_LEN, x: startX });
       state.tearY = BAG_HALF_LEN;
     }
     state.dragging = true;
@@ -1326,8 +1444,8 @@ canvas.addEventListener('pointermove', (ev) => {
   const now = performance.now();
   const dt = Math.max(0.004, (now - state.lastTime) / 1000);
   state.lastTime = now;
-  if (state.phase === 'tear') tearVerticalMove(p, dt);
-  else if (state.phase === 'pull') liftStickMove(ev, p, dt);
+  if (state.phase === 'tear') tearStripMove(p, dt);
+  else if (state.phase === 'pull') slideOutStickMove(ev, p, dt);
 });
 
 const endDrag = () => { state.dragging = false; };
@@ -1335,130 +1453,163 @@ canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 
 // ---------------------------------------------------------------------------
-// STEP 1：縦方向（上 → 下）へ背割りシールを裂いて開ける
+// STEP 1：ギザギザ谷間から細い帯を縦（上 → 下）へピリピリ裂く
 // ---------------------------------------------------------------------------
-function tearVerticalMove(p, dt) {
+function tearStripMove(p, dt) {
   const last = state.path[state.path.length - 1];
-  // 下方向（p.y が小さくなる方向）へ進む
   if (p.y >= last.y - 0.006) {
     state.speed *= 0.85;
     return;
   }
   const targetY = Math.max(-BAG_HALF_LEN, p.y);
-  const total = last.y - targetY; // 正の移動量
-  const steps = Math.max(1, Math.ceil(total / 0.03));
+  const total = last.y - targetY;
+  const steps = Math.max(1, Math.ceil(total / 0.028));
   const instSpeed = total / dt;
   state.speed = state.speed * 0.62 + instSpeed * 0.38;
 
+  // 右下へ引っ張る手の角度に応じて剥がれリボンの向きも自然に追従
+  const pullDx = THREE.MathUtils.clamp(p.x - IDEAL_TEAR_X, -0.25, 0.75);
+  state.peelAngle = THREE.MathUtils.lerp(state.peelAngle, THREE.MathUtils.clamp(0.46 + pullDx * 0.38, 0.32, 0.82), 0.18);
+
   let prev = last;
+  let snappedEarly = false;
+
   for (let s = 1; s <= steps; s++) {
     const y = last.y - (total * s) / steps;
     const dy = prev.y - y;
     const hw = bagHalfWidth(y);
-    // 中央帯や首元のシール段差でわずかにフィルムの抵抗変化
-    const bandPull = Math.abs(Math.abs(y) - 0.62) < 0.12 ? 0.025 * Math.sin(y * 30) : 0;
-    const jitter = (Math.random() - 0.5) * 0.01 * (1 + state.speed * 0.7);
-    let x = p.x * 0.82 + driftAtY(y) + bandPull + jitter;
 
-    const maxDx = dy * 0.95 + 0.005;
-    x = THREE.MathUtils.clamp(x, prev.x - maxDx, prev.x + maxDx);
-    x = THREE.MathUtils.clamp(x, -hw * 0.76, hw * 0.76);
+    // 紫＆金帯の継ぎ目付近（|y| ≈ 0.62）でフィルムが少し外へ逃げやすい（ルマンドあるある！）
+    const bandKick = Math.abs(Math.abs(y) - 0.62) < 0.14 ? 0.032 : 0;
+    const jitter = (Math.random() - 0.5) * 0.009 * (1 + state.speed * 0.65);
+    // ポインターが右外側に引っ張りすぎると裂け目も右端へ逃げる
+    const desiredX = IDEAL_TEAR_X + (p.x - IDEAL_TEAR_X) * 0.58 + driftAtY(y) + bandKick + jitter;
+    const maxDx = dy * 0.85 + 0.004;
+    let x = THREE.MathUtils.clamp(desiredX, prev.x - maxDx, prev.x + maxDx);
+    x = THREE.MathUtils.clamp(x, -0.18, hw - 0.012);
 
     const pt = { y, x };
     state.path.push(pt);
     state.tearY = y;
 
-    const wp = localToWorld(x * 0.7, y, 0.34);
     const overStick = Math.abs(y) < STICK_HALF;
+    const wp = localToWorld(Math.min(STICK_RX, Math.max(0.08, x)), y, 0.28);
 
-    // 1) 速すぎるとフィルムの衝撃でクレープがパリパリ崩れる
+    // 1) 速すぎると引っ張り衝撃で右肩のクレープがパリパリ欠ける
     if (state.speed > TEAR_SPEED_OK) {
-      addDamage(dy * (state.speed - TEAR_SPEED_OK) * 4.2, wp, false, overStick ? y : null);
+      addDamage(
+        dy * (state.speed - TEAR_SPEED_OK) * 4.4,
+        wp,
+        state.speed > TEAR_SPEED_OK + 1.3,
+        overStick ? { x: STICK_RX * 0.82, y } : null
+      );
       if (performance.now() - state.warnedFast > 1500) {
-        toast('速すぎ！衝撃でパリパリ崩れる…');
+        toast('速すぎ！右肩のクレープが欠ける…');
         state.warnedFast = performance.now();
       }
     }
 
-    // 2) 中央の背割りラインから左右に逸れると、指やフィルムが中のクレープひだを押し潰す
-    const ax = Math.abs(x);
-    if (overStick && ax > 0.11) {
-      const severity = ax > 0.23 ? (ax - 0.11) * 34 : (ax - 0.11) * 11;
-      addDamage(dy * severity, wp, ax > 0.23, y);
-      if (ax > 0.22 && performance.now() - state.warnedOffCenter > 1500) {
-        toast('横にズレてる！中のルマンドに当たってる！');
-        state.warnedOffCenter = performance.now();
+    // 2) 内側（中央側 x < 0.12）へ食い込むと、張ったフィルムがルマンドの表面を直撃してボロッと欠ける（添付写真3枚目！）
+    if (overStick && x < 0.12) {
+      const depth = 0.12 - x;
+      addDamage(dy * (8 + depth * 46), wp, depth > 0.08, { x: Math.max(0, x + 0.06), y });
+      if (x < 0.07 && performance.now() - state.warnedInward > 1500) {
+        toast('内側へ食い込んでる！ルマンドが欠ける！');
+        state.warnedInward = performance.now();
       }
-    } else if (!overStick && ax > 0.24) {
-      addDamage(dy * (ax - 0.24) * 14, wp, false, null);
+    }
+
+    // 3) 右外縁（x > hw - 0.085）へ寄りすぎると細帯が途中で横にちぎれる！
+    if (x > hw - 0.085 && y > -2.2) {
+      if (performance.now() - state.warnedOutward > 1300) {
+        toast('端に切れそう！少し内側へ引いて！');
+        state.warnedOutward = performance.now();
+      }
+      if (x >= hw - 0.022 && y > -1.9) {
+        snappedEarly = true;
+        break;
+      }
     }
 
     prev = pt;
   }
 
   const now = performance.now();
-  if (now - state.lastSound > 42) {
-    // セロファンが縦に裂けるリアルなシャリッ音
-    noise(0.048, 2200 + state.speed * 380, 0.14 + Math.min(0.22, state.speed * 0.03), 0.9);
+  if (now - state.lastSound > 40) {
+    noise(0.045, 2350 + state.speed * 360, 0.14 + Math.min(0.2, state.speed * 0.03), 1.0);
     state.lastSound = now;
   }
 
   updateWrapperDeformation();
-  if (prev.y <= -BAG_HALF_LEN + 0.02) finishVerticalTear();
+
+  if (snappedEarly) {
+    finishStripTear(true);
+  } else if (prev.y <= -BAG_HALF_LEN + 0.03) {
+    finishStripTear(false);
+  }
 }
 
 function computeStraightness() {
+  if (state.path.length < 2) return 0;
   let sum = 0;
-  const samples = 80;
-  for (let i = 0; i <= samples; i++) {
-    const y = -BAG_HALF_LEN + (BAG_HALF_LEN * 2 * i) / samples;
-    sum += Math.abs(tearXAtY(y));
+  for (const pt of state.path) {
+    sum += Math.abs(pt.x - IDEAL_TEAR_X);
   }
-  const mean = sum / (samples + 1);
-  return THREE.MathUtils.clamp(1 - mean / 0.24, 0, 1);
+  const meanErr = sum / state.path.length;
+  const lineQuality = THREE.MathUtils.clamp(1 - meanErr / 0.22, 0, 1);
+  // 途中でフィルムがちぎれた場合は開けきった割合を掛け合わせる
+  return lineQuality * (0.35 + 0.65 * state.openedRatio);
 }
 
-function finishVerticalTear() {
+function finishStripTear(snapped) {
   state.dragging = false;
   state.phase = 'opening';
-  state.tearY = -BAG_HALF_LEN - 0.5;
+  state.stripSnapped = snapped;
+  state.openedRatio = THREE.MathUtils.clamp((BAG_HALF_LEN - state.tearY) / (BAG_HALF_LEN * 2), 0.1, 1.0);
+  if (!snapped) state.tearY = -BAG_HALF_LEN;
   state.straightness = computeStraightness();
   guide.visible = false;
+  updateWrapperDeformation();
 
-  tone(784, 0.11, 0.1, 'triangle');
-  setTimeout(() => tone(1175, 0.16, 0.09, 'triangle'), 85);
-  noise(0.18, 1700, 0.24, 0.7);
+  if (snapped) {
+    noise(0.14, 2900, 0.28, 1.4);
+    tone(310, 0.18, 0.11, 'triangle');
+    toast('あっ！途中でフィルムが横に切れた！慎重に引き出そう…', 2400);
+  } else {
+    tone(784, 0.11, 0.1, 'triangle');
+    setTimeout(() => tone(1175, 0.16, 0.09, 'triangle'), 85);
+    noise(0.16, 1800, 0.22, 0.8);
+  }
 
-  phaseText.textContent = 'STEP 2：そーっと持ち上げて取り出す';
+  phaseText.textContent = 'STEP 2：開いた袋からそーっと引き出す';
   setTimeout(() => {
     state.phase = 'pull';
-    // 観音開きになった袋から持ち上げる立体感が見える斜めアングルへ
-    camDirGoal.set(0.18, 0.76, 0.62).normalize();
-    camFocusYGoal = -0.15;
-    camSpanYGoal = 6.9;
-    toast('ルマンドを上へそーっと持ち上げよう！', 2200);
-    setGauge(LIFT_SPEED_OK);
-  }, 850);
+    camDirGoal.set(0.16, 0.80, 0.58).normalize();
+    camFocusYGoal = 0.45;
+    camSpanYGoal = 8.4;
+    if (!snapped) toast('開いた隙間から上へスッと引き出そう！', 2200);
+    setGauge(snapped ? PULL_SPEED_OK * 0.78 : PULL_SPEED_OK);
+  }, snapped ? 1150 : 800);
 }
 
 // ---------------------------------------------------------------------------
-// STEP 2：観音開きになったフィルムからルマンドをそーっと持ち上げる
+// STEP 2：片側が裂けたスリーブからルマンドを欠けさせずに引き出す
 // ---------------------------------------------------------------------------
-function liftStickMove(ev, p, dt) {
+function slideOutStickMove(ev, p, dt) {
   const rect = canvas.getBoundingClientRect();
-  // 画面上方向へのドラッグ量を取り出しストロークに換算
   const dyPx = state.pullLastScreenY - ev.clientY;
   const dx = p.x - state.pullLastX;
   state.pullLastScreenY = ev.clientY;
   state.pullLastX = p.x;
 
-  const progress = state.pull / LIFT_TOTAL;
-  const stickWorld = localToWorld(stick.position.x, (Math.random() - 0.5) * STICK_LEN * 0.7, stick.position.z + 0.1);
+  const progress = state.pull / PULL_TOTAL;
+  // 途中でフィルムが切れていた場合、残った筒の縁にこすれやすい
+  const sleeveTightness = 1 + (1 - state.openedRatio) * 2.4 + (1 - state.straightness) * 0.8;
+  const rubY = THREE.MathUtils.clamp(state.tearY - stick.position.y, -STICK_HALF + 0.1, STICK_HALF - 0.1);
+  const wp = localToWorld(stick.position.x + 0.2, stick.position.y + rubY * 0.5, stick.position.z + 0.12);
 
-  // 横ぶれ → 裂け目が曲がっていた場合ほどフィルム端に擦れてポロポロ崩れる
-  const flapTightness = 1 + (1 - state.straightness) * 2.0;
-  if (Math.abs(dx) > 0.005 && progress < 0.85) {
-    addDamage(Math.abs(dx) * 5.5 * flapTightness, stickWorld, false, (Math.random() - 0.5) * STICK_LEN * 0.8);
+  if (Math.abs(dx) > 0.005 && progress < 0.9) {
+    addDamage(Math.abs(dx) * 5.2 * sleeveTightness, wp, false, { x: STICK_RX * 0.8, y: rubY });
   }
 
   if (dyPx <= 0) {
@@ -1466,36 +1617,43 @@ function liftStickMove(ev, p, dt) {
     return;
   }
 
-  const step = Math.min((dyPx / Math.max(280, rect.height * 0.42)) * LIFT_TOTAL, 0.45);
+  const step = Math.min((dyPx / Math.max(280, rect.height * 0.44)) * PULL_TOTAL, 0.45);
   state.speed = state.speed * 0.6 + (step / dt) * 0.4;
   const prevPull = state.pull;
-  state.pull = Math.min(LIFT_TOTAL, state.pull + step);
+  state.pull = Math.min(PULL_TOTAL, state.pull + step);
 
   const snag = state.snags.find((s) => state.pull >= s.from && state.pull <= s.to);
-  const limit = snag ? LIFT_SPEED_SNAG : LIFT_SPEED_OK;
+  const baseLim = state.stripSnapped ? PULL_SPEED_OK * 0.78 : PULL_SPEED_OK;
+  const limit = snag ? PULL_SPEED_SNAG : baseLim;
   if (!!snag !== state.inSnag) {
     state.inSnag = !!snag;
     setGauge(limit);
     if (snag) {
-      toast('フィルムが貼りついてる！そーっと…', 1400);
-      tone(360, 0.12, 0.08, 'sine');
+      toast(state.stripSnapped ? '袋の口に引っかかってる！そーっと…' : 'フィルムの縁に当たりそう！そーっと…', 1400);
+      tone(350, 0.12, 0.08, 'sine');
     }
   }
   if (state.speed > limit) {
-    const cy = (Math.random() - 0.5) * STICK_LEN * 0.8;
-    addDamage(step * (state.speed - limit) * (snag ? 9.5 : 4.2), stickWorld, snag, cy);
+    addDamage(
+      step * (state.speed - limit) * (snag ? 9.5 : 4.2) * (state.stripSnapped ? 1.25 : 1),
+      wp,
+      snag || state.stripSnapped,
+      { x: STICK_RX * 0.82, y: (Math.random() - 0.3) * STICK_LEN * 0.7 }
+    );
   }
 
-  const u = state.pull / LIFT_TOTAL;
-  stick.position.z = STICK_BASE_Z + smoothstep(0, 1, u) * 1.35;
-  stick.position.x = THREE.MathUtils.clamp(stick.position.x + dx * 0.25, -0.25, 0.25) * (1 - u * 0.5);
-  stick.rotation.x = u * 0.18;
+  // 右側が開いたスリーブから、上＋わずかに右方向へ滑らかに引き出される動き
+  const u = state.pull / PULL_TOTAL;
+  stick.position.y = u * 2.55;
+  stick.position.x = smoothstep(0.15, 1.0, u) * 0.32;
+  stick.position.z = STICK_BASE_Z + smoothstep(0.1, 1.0, u) * 0.78;
+  stick.rotation.z = -smoothstep(0.2, 1.0, u) * 0.08;
 
-  if (Math.random() < 0.25) noise(0.035, 1200, 0.06, 1.4);
-  if (prevPull < LIFT_TOTAL && state.pull >= LIFT_TOTAL) finishLift();
+  if (Math.random() < 0.25) noise(0.035, 1300, 0.06, 1.4);
+  if (prevPull < PULL_TOTAL && state.pull >= PULL_TOTAL) finishSlideOut();
 }
 
-function finishLift() {
+function finishSlideOut() {
   state.dragging = false;
   state.phase = 'finish';
   state.endTime = performance.now();
@@ -1566,8 +1724,8 @@ function toast(msg, ms = 1600) {
 function setGauge(limit) {
   gauge.classList.remove('hidden');
   gaugeZone.style.width = `${(limit / GAUGE_MAX) * 100}%`;
-  gaugeLabel.textContent = limit < 1.3 ? '貼りつき注意！そーっと…' : 'スピード';
-  gauge.classList.toggle('snag', limit < 1.3);
+  gaugeLabel.textContent = limit < 1.2 ? '引っかかり注意！そーっと…' : 'スピード';
+  gauge.classList.toggle('snag', limit < 1.2);
 }
 
 function show(el) {
@@ -1588,31 +1746,34 @@ function startGame() {
     dragging: false,
     path: [],
     tearY: BAG_HALF_LEN + 0.01,
-    openBoost: 1.0,
+    peelAngle: 0.56,
+    stripSnapped: false,
+    openedRatio: 1.0,
     speed: 0,
     pull: 0,
     inSnag: false,
     straightness: 1,
-    warnedOffCenter: 0,
+    warnedInward: 0,
+    warnedOutward: 0,
     warnedFast: 0,
-    driftA: 0.065 + Math.random() * 0.085,
-    driftF: 1.3 + Math.random() * 1.6,
+    driftA: 0.05 + Math.random() * 0.065,
+    driftF: 1.35 + Math.random() * 1.4,
     driftP: Math.random() * Math.PI * 2,
   });
-  const a = 0.4 + Math.random() * 0.7;
-  const b = a + 0.75 + Math.random() * 0.65;
-  state.snags = [{ from: a, to: a + 0.38 }, { from: b, to: b + 0.38 }];
+  const a = 0.45 + Math.random() * 0.75;
+  const b = a + 0.85 + Math.random() * 0.75;
+  state.snags = [{ from: a, to: a + 0.42 }, { from: b, to: b + 0.42 }];
 
   buildSceneMeshes();
   guide.visible = true;
   camDirGoal.set(0.0, 0.93, 0.37).normalize();
-  camFocusYGoal = 0;
-  camSpanYGoal = 7.35;
-  phaseText.textContent = 'STEP 1：上から下へ縦に開ける';
+  camFocusYGoal = -0.2;
+  camSpanYGoal = 7.7;
+  phaseText.textContent = 'STEP 1：ギザギザから縦に細く裂く';
   setGauge(TEAR_SPEED_OK);
   hud.classList.remove('hidden');
   hideAll();
-  toast('▼ 上端のつなぎ目から下へ、縦にまっすぐ引いて開けよう！', 2700);
+  toast('▼ 上端のギザギザから下へ、細い帯をピリピリ縦に裂こう！', 2800);
 }
 
 // ---------------------------------------------------------------------------
@@ -1746,9 +1907,10 @@ function updateCamera(dt) {
   camDir.lerp(camDirGoal, k).normalize();
 
   const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const needW = 2.55;
+  // 右下へ垂れるフィルム帯も画面内にしっかり収まる横幅を確保
+  const needW = 3.25;
   const dist = Math.max((camSpanY / 2) / tanH, (needW / 2) / (tanH * camera.aspect)) * 1.12;
-  camTarget.set(0, 0.2, -camFocusY);
+  camTarget.set(0.18, 0.2, -camFocusY);
   camera.position.copy(camTarget).addScaledVector(camDir, dist);
   camera.lookAt(camTarget);
 }
@@ -1765,26 +1927,20 @@ function loop(t) {
 
   if (state.phase === 'idle') {
     idleT += dt;
-    bag.rotation.z = Math.sin(idleT * 0.55) * 0.08;
-    camDirGoal.set(Math.sin(idleT * 0.4) * 0.14, 0.88, 0.45).normalize();
+    bag.rotation.z = Math.sin(idleT * 0.55) * 0.06;
+    camDirGoal.set(Math.sin(idleT * 0.4) * 0.12, 0.89, 0.44).normalize();
   } else {
     bag.rotation.z *= 0.9;
   }
 
-  if ((state.phase === 'opening' || state.phase === 'pull' || state.phase === 'finish') && state.openBoost < 1.24) {
-    state.openBoost = Math.min(1.24, state.openBoost + dt * 0.45);
-    updateWrapperDeformation();
-  }
-
   const arrow = guide.getObjectByName('arrow');
-  if (arrow) arrow.position.y = BAG_HALF_LEN + 0.30 - Math.sin(t / 220) * 0.07;
+  if (arrow) arrow.position.y = BAG_HALF_LEN + 0.28 - Math.sin(t / 220) * 0.065;
 
   if (state.phase === 'finish' && stick) {
     stick.userData.finishT += dt;
     const ft = stick.userData.finishT;
-    // クレープ多層断面とココアクリームの艶が見える角度にゆったり披露
-    stick.rotation.z = Math.sin(ft * 1.4) * 0.35;
-    stick.rotation.y = Math.min(0.55, ft * 0.4);
+    stick.rotation.y = Math.min(0.5, ft * 0.35);
+    stick.position.z = STICK_BASE_Z + 0.78 + Math.sin(ft * 2.0) * 0.04;
   }
 
   if (state.phase === 'tear' || state.phase === 'pull' || state.phase === 'opening') {
