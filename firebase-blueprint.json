@@ -1,0 +1,26 @@
+{
+  "entities": {
+    "Score": {
+      "title": "Score",
+      "description": "1ユーザー1件の自己ベストスコア（公開ランキング用）",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth uid（ドキュメントIDと同じ）", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "description": "公開ニックネーム", "minLength": 1, "maxLength": 16, "pattern": "^[^<>]+$" },
+        "score": { "type": "integer", "description": "合計スコア", "minimum": 0, "maximum": 10000 },
+        "integrity": { "type": "number", "description": "完全度(%)", "minimum": 0, "maximum": 100 },
+        "straightness": { "type": "number", "description": "切り口のまっすぐさ(0-1)", "minimum": 0, "maximum": 1 },
+        "timeMs": { "type": "integer", "description": "クリアタイム(ms)", "minimum": 500, "maximum": 3600000 },
+        "createdAt": { "type": "string", "format": "date-time", "description": "初回登録時刻（サーバー時刻）" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "最終更新時刻（サーバー時刻）" }
+      },
+      "required": ["ownerId", "name", "score", "integrity", "straightness", "timeMs", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/scores/{userId}": {
+      "schema": "Score",
+      "description": "公開ランキング。閲覧はlimit付きリスト取得のみ公開、単一取得・書き込みは本人かつ自己ベスト更新時のみ"
+    }
+  }
+}

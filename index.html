@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>ルマンド開封チャレンジ｜袋を崩さずきれいに開ける無料3Dブラウザゲーム</title>
+  <meta name="description" content="ルマンドの袋を、中身を崩さずどれだけキレイに開けられるか挑戦する無料3Dブラウザゲーム。切り口をなぞって開封し、そーっと取り出してハイスコアを狙おう。オンラインランキング対応・スマホでもPCでも遊べます。">
+  <meta name="keywords" content="ルマンド,開封,ゲーム,ルマンド開封チャレンジ,3Dゲーム,ブラウザゲーム,無料ゲーム,ランキング,お菓子,クレープクッキー">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <meta name="theme-color" content="#6b2fa3">
+  <link rel="canonical" href="https://syake868327-web.github.io/rumando-open-game/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="og-image.jpg">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ルマンド開封チャレンジ">
+  <meta property="og:title" content="ルマンド開封チャレンジ｜崩さずキレイに開けられる？">
+  <meta property="og:description" content="ルマンドの袋を崩さずきれいに開ける3Dブラウザゲーム。オンラインランキングで腕前を競おう！">
+  <meta property="og:url" content="https://syake868327-web.github.io/rumando-open-game/">
+  <meta property="og:image" content="https://syake868327-web.github.io/rumando-open-game/og-image.jpg">
+  <meta property="og:locale" content="ja_JP">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ルマンド開封チャレンジ｜崩さずキレイに開けられる？">
+  <meta name="twitter:description" content="ルマンドの袋を崩さずきれいに開ける3Dブラウザゲーム。オンラインランキング対応。">
+  <meta name="twitter:image" content="https://syake868327-web.github.io/rumando-open-game/og-image.jpg">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://syake868327-web.github.io/rumando-open-game/#website",
+        "url": "https://syake868327-web.github.io/rumando-open-game/",
+        "name": "ルマンド開封チャレンジ",
+        "inLanguage": "ja"
+      },
+      {
+        "@type": "VideoGame",
+        "name": "ルマンド開封チャレンジ",
+        "url": "https://syake868327-web.github.io/rumando-open-game/",
+        "image": "https://syake868327-web.github.io/rumando-open-game/og-image.jpg",
+        "description": "ルマンドの袋を中身を崩さずきれいに開けることを目指す無料3Dブラウザゲーム。オンラインランキング付き。",
+        "genre": ["カジュアル", "スキル"],
+        "gamePlatform": ["Web browser", "PC", "Smartphone"],
+        "applicationCategory": "Game",
+        "operatingSystem": "Any",
+        "inLanguage": "ja",
+        "playMode": "SinglePlayer",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "JPY" },
+        "author": { "@type": "Person", "name": "syake868327-web" }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "ルマンド開封チャレンジはどうやって遊ぶの？",
+            "acceptedAnswer": { "@type": "Answer", "text": "袋の上部にある切り込みから右へ、点線にそってなぞって開封します。開いたら上へゆっくり引っぱって中身を取り出します。速すぎたり、袋の本体まで破いたりすると中身がポロポロ崩れて完全度が下がります。" }
+          },
+          {
+            "@type": "Question",
+            "name": "スコアはどう決まるの？",
+            "acceptedAnswer": { "@type": "Answer", "text": "完全度（崩れなかった割合）、切り口のまっすぐさ、クリアタイムの3つで最大10,000点です。" }
+          },
+          {
+            "@type": "Question",
+            "name": "ランキングに登録するには？",
+            "acceptedAnswer": { "@type": "Answer", "text": "結果画面でニックネームを入力して登録ボタンを押すと、Googleアカウントでログインして登録できます。ランキングの閲覧はログイン不要です。" }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game" aria-label="ルマンドの袋を開ける3Dゲーム画面"></canvas>
+
+    <div id="hud" class="hud hidden">
+      <div class="hud-row">
+        <div class="hud-box">
+          <div class="hud-label">完全度</div>
+          <div class="bar"><div id="integrity-bar"></div></div>
+          <div id="integrity-text" class="hud-value">100.0%</div>
+        </div>
+        <div class="hud-box right">
+          <div class="hud-label">タイム</div>
+          <div id="time-text" class="hud-value">0.0秒</div>
+        </div>
+      </div>
+      <div id="phase-text" class="phase">STEP 1：切り口から開ける</div>
+    </div>
+
+    <div id="gauge" class="gauge hidden">
+      <div id="gauge-label" class="gauge-label">スピード</div>
+      <div class="gauge-track">
+        <div id="gauge-zone" class="gauge-zone"></div>
+        <div id="gauge-needle" class="gauge-needle"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div class="top-buttons">
+      <div id="user-box" class="user-box hidden">
+        <span id="user-name"></span>
+        <button id="logout-btn" class="link-btn" type="button">ログアウト</button>
+      </div>
+      <button id="mute-btn" class="icon-btn" type="button">🔊</button>
+    </div>
+
+    <section id="start-screen" class="overlay">
+      <div class="panel">
+        <p class="eyebrow">崩さずキレイに開けられる？</p>
+        <h1>ルマンド開封チャレンジ</h1>
+        <p class="lead">切り口をなぞって袋を開け、中身をそーっと取り出そう。<br>ポロポロこぼしたら減点！</p>
+        <div class="buttons">
+          <button id="start-btn" class="btn primary" type="button">あそぶ</button>
+          <button id="ranking-btn" class="btn" type="button">ランキング</button>
+          <button id="howto-btn" class="btn ghost" type="button">遊び方</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="result-screen" class="overlay hidden" aria-labelledby="result-heading">
+      <div class="panel">
+        <h2 id="result-heading" class="eyebrow">開封結果</h2>
+        <div id="result-title" class="result-title"></div>
+        <div class="result-score"><span id="result-score">0</span><small>点</small></div>
+        <div id="result-best" class="result-best"></div>
+        <dl class="breakdown">
+          <div><dt>完全度</dt><dd id="result-integrity">-</dd></div>
+          <div><dt>切り口のまっすぐさ</dt><dd id="result-straight">-</dd></div>
+          <div><dt>タイム</dt><dd id="result-time">-</dd></div>
+        </dl>
+        <div class="submit">
+          <label for="name-input">ニックネーム</label>
+          <div class="submit-row">
+            <input id="name-input" type="text" maxlength="16" placeholder="1〜16文字" autocomplete="nickname">
+            <button id="submit-btn" class="btn primary small" type="button">ランキング登録</button>
+          </div>
+          <p class="note">登録時に Google でログインします（表示されるのはニックネームのみ）。</p>
+          <p id="submit-status" class="status"></p>
+          <a id="signin-link" class="signin-link hidden" href="#" target="_blank" rel="noopener noreferrer">ブラウザで開いてログイン</a>
+        </div>
+        <div class="buttons">
+          <button id="retry-btn" class="btn primary" type="button">もう一回</button>
+          <button id="result-ranking-btn" class="btn" type="button">ランキング</button>
+          <a id="share-x" class="btn ghost" href="#" target="_blank" rel="noopener noreferrer">Xでシェア</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="ranking-screen" class="overlay hidden" aria-labelledby="ranking-heading">
+      <div class="panel wide">
+        <h2 id="ranking-heading">開封ランキング TOP50</h2>
+        <div class="ranking-head"><span>順位</span><span>名前</span><span>完全度</span><span>スコア</span></div>
+        <ol id="ranking-list" class="ranking-list"></ol>
+        <p id="ranking-status" class="status"></p>
+        <div class="buttons">
+          <button id="ranking-close" class="btn" type="button">もどる</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <main class="about">
+    <article>
+      <h2 id="howto">ルマンド開封チャレンジの遊び方</h2>
+      <p>お菓子の個包装、開けた瞬間に中身がポロポロ…そんな経験ありませんか？「ルマンド開封チャレンジ」は、繊細なクレープクッキーの袋を<strong>できるだけ崩さず、きれいに開ける</strong>ことを目指す無料の3Dブラウザゲームです。スマホでもパソコンでも、インストール不要ですぐに遊べます。</p>
+      <ol>
+        <li><strong>STEP 1：開封</strong> — 袋の左上にある切り込み（▶）から右に向かって、白い点線にそってなぞります。破れ目は少しずつズレていくので、指やマウスで微調整しよう。速すぎるとポロポロ、深すぎると袋の本体まで裂けてしまいます。</li>
+        <li><strong>STEP 2：取り出し</strong> — 開いた口から、上へゆっくり引っぱって中身を取り出します。画面下のスピードゲージが緑の範囲に収まるように。途中で「引っかかり」が来たら、そーっと！横にぶらすと袋の口とこすれて崩れます。</li>
+      </ol>
+      <h2>スコアの仕組み</h2>
+      <ul>
+        <li><strong>完全度</strong>（最大7,000点）：中身が崩れずに残った割合</li>
+        <li><strong>切り口のまっすぐさ</strong>（最大2,000点）：点線にどれだけ沿って開けられたか</li>
+        <li><strong>タイム</strong>（最大1,000点）：速いほどボーナス。ただし急ぐと崩れる！</li>
+      </ul>
+      <p>合計最大10,000点。称号は「こなごなクラッシャー」から「伝説の開封師」まで。結果画面からニックネームを入れてオンラインランキングに登録し、全国の開封師と腕前を競おう。</p>
+      <h2>よくある質問</h2>
+      <dl class="faq">
+        <dt>ランキングを見るのにログインは必要？</dt>
+        <dd>いいえ。ランキングは誰でも見られます。登録するときだけ Google アカウントでログインします。</dd>
+        <dt>何回でも登録できる？</dt>
+        <dd>1人1件、自己ベストを更新したときだけランキングが更新されます。</dd>
+        <dt>音を消したい</dt>
+        <dd>画面右上のスピーカーボタンでオン／オフできます。</dd>
+      </dl>
+    </article>
+    <footer>
+      <p>本作は個人が制作した非公式のファンゲームで、株式会社ブルボンとは一切関係ありません。「ルマンド」は株式会社ブルボンの登録商標です。ゲーム内のパッケージは本作オリジナルのデザインです。</p>
+      <p><a href="https://github.com/syake868327-web/rumando-open-game">GitHub でソースを見る</a></p>
+    </footer>
+  </main>
+
+  <noscript><p class="noscript">このゲームを遊ぶには JavaScript を有効にしてください。</p></noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
