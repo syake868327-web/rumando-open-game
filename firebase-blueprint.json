@@ -2,11 +2,11 @@
   "entities": {
     "Score": {
       "title": "Score",
-      "description": "公開ランキングのスコア記録（ゲスト登録は guest_<24文字乱数> で不変作成のみ、Google連携ユーザーは UID ごとに自己ベスト更新可）",
+      "description": "1プレイヤー1枠固定の公開ランキング記録（最高記録更新時または本人の表示名変更時のみ上書き）",
       "type": "object",
       "properties": {
-        "ownerId": { "type": "string", "description": "ドキュメントIDと一致する識別子（Firebase Auth uid または guest_<24英数字>）", "minLength": 1, "maxLength": 128 },
-        "name": { "type": "string", "description": "公開ニックネーム", "minLength": 1, "maxLength": 16, "pattern": "^[^<>]+$" },
+        "ownerId": { "type": "string", "description": "ドキュメントIDと一致するプレイヤー識別子（guest_<24英数字> または Firebase Auth uid）", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "description": "公開ニックネーム（変更しても同じ1枠を上書き）", "minLength": 1, "maxLength": 16, "pattern": "^[^<>\\n\\r\\t]+$" },
         "score": { "type": "integer", "description": "合計スコア", "minimum": 0, "maximum": 10000 },
         "integrity": { "type": "number", "description": "完全度(%)", "minimum": 0, "maximum": 100 },
         "straightness": { "type": "number", "description": "縦裂きのきれいさ(0-1)", "minimum": 0, "maximum": 1 },
@@ -15,12 +15,29 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "最終更新時刻（サーバー時刻）" }
       },
       "required": ["ownerId", "name", "score", "integrity", "straightness", "timeMs", "createdAt", "updatedAt"]
+    },
+    "ScoreAuth": {
+      "title": "ScoreAuth",
+      "description": "ログイン不要の端末単位1枠更新を保護する非公開ローテーション秘密鍵レコード（クライアントからの読み取り完全禁止）",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string", "description": "対応する guest_<24英数字> ドキュメントID", "pattern": "^guest_[A-Za-z0-9]{24}$" },
+        "currentSecret": { "type": "string", "description": "次回更新を承認する現在の40文字秘密トークン", "minLength": 40, "maxLength": 40, "pattern": "^[A-Za-z0-9]{40}$" },
+        "lastSecret": { "type": "string", "description": "前回提示された40文字秘密トークン（部分updateDoc継承バイパス防止用）", "minLength": 40, "maxLength": 40, "pattern": "^[A-Za-z0-9]{40}$" },
+        "seq": { "type": "integer", "description": "単調増加シーケンス番号（create時1、updateごとに+1）", "minimum": 1, "maximum": 1000000 },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "更新時刻（サーバー時刻）" }
+      },
+      "required": ["playerId", "currentSecret", "lastSecret", "seq", "updatedAt"]
     }
   },
   "firestore": {
     "/scores/{scoreId}": {
       "schema": "Score",
-      "description": "公開ランキング。閲覧はlimit<=100のリスト取得を公開、未ログインのゲストは guest_<24英数字> への新規createのみ可（上書き・削除不可）、Googleログイン済み本人は自分のUIDドキュメントのcreateおよび自己ベスト更新updateのみ可"
+      "description": "1人1枠固定の公開ランキング。同じプレイヤーは score_auth の秘密鍵ローテーション証明（またはAuth UID）により自分の1枠のみ自己ベスト上書き・表示名変更が可能"
+    },
+    "/score_auth/{guestId}": {
+      "schema": "ScoreAuth",
+      "description": "非公開（allow read: if false）の書き込み権限検証コレクション。/scores/{guestId} とのアトミックバッチ書き込み時のみ更新可"
     }
   }
 }

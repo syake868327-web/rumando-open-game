@@ -68,7 +68,7 @@
           {
             "@type": "Question",
             "name": "ランキングに登録するには？",
-            "acceptedAnswer": { "@type": "Answer", "text": "Googleアカウントやログインは不要です。結果画面でニックネームを入力して「ランキング登録」を押すだけですぐに登録できます（任意でGoogle連携して端末間で自己ベストを引き継ぐことも可能です）。" }
+            "acceptedAnswer": { "@type": "Answer", "text": "ログイン不要で1人1枠の自動登録です。最高記録（自己ベスト）を出すと自動でランキングに上書きされます。途中でニックネームを変更しても複数登録にはならず、自分の1枠の表示名が上書きされます。" }
           }
         ]
       }
@@ -113,10 +113,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
     <div class="top-buttons">
-      <div id="user-box" class="user-box hidden">
-        <span id="user-name"></span>
-        <button id="logout-btn" class="link-btn" type="button">ログアウト</button>
-      </div>
       <button id="mute-btn" class="icon-btn" type="button">🔊</button>
     </div>
 
@@ -125,6 +121,10 @@
         <p class="eyebrow">途中で切れずに、欠けさせず開けられるか</p>
         <h1>ルマンド開封チャレンジ</h1>
         <p class="lead">上端のギザギザ（▼）から細い帯を縦にピリピリ裂き、<br>開いた袋からそーっと引き出そう。</p>
+        <div class="start-name">
+          <label for="start-name-input">ニックネーム</label>
+          <input id="start-name-input" type="text" maxlength="16" placeholder="名無しの開封師" autocomplete="nickname">
+        </div>
         <div class="buttons">
           <button id="start-btn" class="btn primary" type="button">開封する</button>
           <button id="ranking-btn" class="btn" type="button">ランキング</button>
@@ -145,14 +145,13 @@
           <div><dt>タイム</dt><dd id="result-time">-</dd></div>
         </dl>
         <div class="submit">
-          <label for="name-input">ニックネーム</label>
+          <label for="name-input">ランキング表示名</label>
           <div class="submit-row">
-            <input id="name-input" type="text" maxlength="16" placeholder="1〜16文字" autocomplete="nickname">
-            <button id="submit-btn" class="btn primary small" type="button">ランキング登録</button>
+            <input id="name-input" type="text" maxlength="16" placeholder="名無しの開封師" autocomplete="nickname">
+            <button id="submit-btn" class="btn small" type="button">名前を変更</button>
           </div>
-          <p id="submit-note" class="note">ログイン不要！ニックネームだけでそのまま登録できます（<button id="google-login-btn" class="link-btn" type="button">Google連携も可</button>）。</p>
+          <p id="submit-note" class="note">1人1枠固定：最高記録を取ると自動でランキングに上書きされます（名前を変えても複数登録されません）。</p>
           <p id="submit-status" class="status"></p>
-          <a id="signin-link" class="signin-link hidden" href="#" target="_blank" rel="noopener noreferrer">ブラウザで開いてログイン</a>
         </div>
         <div class="buttons">
           <button id="retry-btn" class="btn primary" type="button">もう一本開ける</button>
@@ -189,13 +188,13 @@
         <li><strong>縦裂きのきれいさ</strong>（最大2,000点）：途中でちぎれず下まで理想のラインで裂けたか</li>
         <li><strong>タイム</strong>（最大1,000点）：手際よく開けるほど高ボーナス（急ぎすぎは禁物）</li>
       </ul>
-      <p>合計最大10,000点。結果画面からニックネームを入力してオンラインランキングに登録し、全国の開封師と腕前を競えます。</p>
+      <p>合計最大10,000点。最高記録を出すと自動でオンラインランキングに上書き登録され、全国の開封師と腕前を競えます。</p>
       <h2>よくある質問</h2>
       <dl class="faq">
-        <dt>ランキング登録や閲覧にGoogleアカウント（ログイン）は必要？</dt>
-        <dd>いいえ、不要です！ニックネームを入力するだけで誰でもそのまま登録・閲覧できます（任意でGoogle連携して別端末と自己ベストを共有することもできます）。</dd>
-        <dt>何回でも登録できる？</dt>
-        <dd>自己ベストを更新したときに新しい記録を登録できます。</dd>
+        <dt>ランキング登録にログインやボタンを押す操作は必要？</dt>
+        <dd>不要です！最高記録（自己ベスト）を出すと、自動で自分のランキング枠に上書き登録されます。</dd>
+        <dt>途中でニックネームを変えたら複数登録される？</dt>
+        <dd>いいえ、1人1枠固定です。名前を変えても同じプレイヤーなら常に同じ1枠が上書きされ、複数登録はされません。</dd>
         <dt>音を消したい</dt>
         <dd>画面右上のスピーカーボタンでオン／オフを切り替えられます。</dd>
       </dl>

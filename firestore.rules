@@ -1,29 +1,37 @@
 rules_version = '2';
 
 // Assumed Data Model:
-//   Collection scores (ID: scoreId — either Firebase Auth uid for optional Google-linked users,
-//   or 'guest_' + 24 alphanumeric chars for accountless guest submissions explicitly requested by user) -> fields:
-//     ownerId: string (required, immutable, 1..128 chars, == scoreId)
-//     name: string (required, 1..16 chars, public nickname; no '<' or '>')
-//     score: int (required, 0..10000)
-//     integrity: number (required, 0..100)
-//     straightness: number (required, 0..1)
-//     timeMs: int (required, 500..3600000)
-//     createdAt: timestamp (required, == request.time on create, immutable)
-//     updatedAt: timestamp (required, == request.time on every write)
-//   No PII is stored (no email / Google display name / photo).
+//   1. Collection scores (ID: scoreId — 'guest_' + 24 alphanumeric chars per device, or Firebase Auth uid) -> fields:
+//        ownerId: string (required, immutable, 1..128 chars, == scoreId)
+//        name: string (required, 1..16 chars, trimmed non-empty, no '<', '>', newlines, or tabs)
+//        score: int (required, 0..10000, bounded by computeScore plausibility formula)
+//        integrity: number (required, 0..100)
+//        straightness: number (required, 0..1)
+//        timeMs: int (required, 500..3600000)
+//        createdAt: timestamp (required, == request.time on create, immutable)
+//        updatedAt: timestamp (required, == request.time on every write)
+//      Zero PII and zero secrets are stored in /scores/{scoreId}.
+//
+//   2. Collection score_auth (ID: guestId matching '^guest_[A-Za-z0-9]{24}$') -> fields:
+//        playerId: string (required, immutable, == guestId)
+//        currentSecret: string (required, 40 base62 chars '^[A-Za-z0-9]{40}$', != lastSecret)
+//        lastSecret: string (required, 40 base62 chars '^[A-Za-z0-9]{40}$', must match prior currentSecret on update)
+//        seq: int (required, == 1 on create, == resource.data.seq + 1 on update)
+//        updatedAt: timestamp (required, == request.time)
+//      Unreadable by all clients (allow read: if false) so secrets never leak.
 //
 // Access Matrix:
-//   scores -> get: signed-in Google owner on their own non-guest doc (isOwner(scoreId) && !isGuestScoreId(scoreId))
-//             list: anyone with bounded query limit <= 100 (public leaderboard explicitly requested)
-//             create:
-//               (a) signed-in Google owner on scores/{uid} (!isGuestScoreId(scoreId) && isOwner(scoreId)), OR
-//               (b) unauthenticated guest on scores/guest_<24 alphanumeric> (!isAuthenticated() && isGuestScoreId(scoreId)),
-//                   append-only / immutable (explicitly requested: register without Google account)
-//             update: signed-in Google owner ONLY on their own non-guest doc (!isGuestScoreId(scoreId)),
-//                     strictly increasing best-score only, ownerId & createdAt immutable.
-//                     Guest docs are strictly immutable (no unauthenticated update -> zero cross-user overwrite).
-//             delete: nobody
+//   score_auth -> get/list: nobody (allow read: if false)
+//                 create: unauthenticated guest paired atomically with /scores/{guestId} create (seq == 1)
+//                 update: unauthenticated guest proving knowledge of prior currentSecret (lastSecret == resource.data.currentSecret),
+//                         rotating currentSecret, incrementing seq by +1, paired atomically with /scores/{guestId}
+//                 delete: nobody
+//   scores     -> get: owner UID on non-guest doc, or single-doc lookup by valid guest_<24chars> ID
+//                 list: anyone with bounded query limit <= 100 (public leaderboard)
+//                 create: owner UID on scores/{uid}, OR unauthenticated guest paired atomically with /score_auth/{scoreId} create
+//                 update: owner UID on scores/{uid}, OR unauthenticated guest paired atomically with /score_auth/{scoreId} secret-rotation update;
+//                         allowed ONLY when new score > existing score (auto high-score overwrite) OR renaming only ['name', 'updatedAt']
+//                 delete: nobody
 //   all other paths -> denied
 
 service cloud.firestore {
@@ -33,8 +41,22 @@ service cloud.firestore {
     function isGuestScoreId(scoreId) {
       return scoreId.matches('^guest_[A-Za-z0-9]{24}$');
     }
+    function isValidSecret(s) {
+      return s is string && s.size() == 40 && s.matches('^[A-Za-z0-9]{40}$');
+    }
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidScoreAuth(data, guestId) {
+      return data.keys().hasAll(['playerId', 'currentSecret', 'lastSecret', 'seq', 'updatedAt'])
+        && data.keys().hasOnly(['playerId', 'currentSecret', 'lastSecret', 'seq', 'updatedAt'])
+        && data.playerId is string && data.playerId == guestId
+        && isValidSecret(data.currentSecret)
+        && isValidSecret(data.lastSecret)
+        && data.currentSecret != data.lastSecret
+        && data.seq is int && data.seq >= 1 && data.seq <= 1000000
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
     function isValidScore(data, scoreId) {
@@ -42,30 +64,74 @@ service cloud.firestore {
         && data.keys().hasOnly(['ownerId', 'name', 'score', 'integrity', 'straightness', 'timeMs', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == scoreId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 16
-        && data.name.matches('^[^<>]+$')
+        && data.name.trim().size() >= 1
+        && data.name.matches('^[^<>\\n\\r\\t]+$')
         && data.score is int && data.score >= 0 && data.score <= 10000
         && data.integrity is number && data.integrity >= 0 && data.integrity <= 100
         && data.straightness is number && data.straightness >= 0 && data.straightness <= 1
         && data.timeMs is int && data.timeMs >= 500 && data.timeMs <= 3600000
+        && float(data.score) <= float(data.integrity) * 80.0 + float(data.straightness) * 2000.0 + 5.0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
+    function isAuthorizedGuestCreate(scoreId) {
+      return !isAuthenticated()
+        && isGuestScoreId(scoreId)
+        && !exists(/databases/$(database)/documents/score_auth/$(scoreId))
+        && existsAfter(/databases/$(database)/documents/score_auth/$(scoreId))
+        && getAfter(/databases/$(database)/documents/score_auth/$(scoreId)).data.seq == 1;
+    }
+
+    function isAuthorizedGuestUpdate(scoreId) {
+      return !isAuthenticated()
+        && isGuestScoreId(scoreId)
+        && exists(/databases/$(database)/documents/score_auth/$(scoreId))
+        && getAfter(/databases/$(database)/documents/score_auth/$(scoreId)).data.seq
+           == get(/databases/$(database)/documents/score_auth/$(scoreId)).data.seq + 1
+        && getAfter(/databases/$(database)/documents/score_auth/$(scoreId)).data.lastSecret
+           == get(/databases/$(database)/documents/score_auth/$(scoreId)).data.currentSecret;
+    }
+
+    function isAllowedScoreUpdateChange() {
+      return request.resource.data.score > resource.data.score
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'updatedAt']);
+    }
+
+    match /score_auth/{guestId} {
+      allow read: if false;
+      allow create: if !isAuthenticated()
+        && isGuestScoreId(guestId)
+        && isValidScoreAuth(request.resource.data, guestId)
+        && request.resource.data.seq == 1
+        && existsAfter(/databases/$(database)/documents/scores/$(guestId));
+      allow update: if !isAuthenticated()
+        && isGuestScoreId(guestId)
+        && isValidScoreAuth(request.resource.data, guestId)
+        && areImmutableFieldsUnchanged(['playerId'])
+        && request.resource.data.lastSecret == resource.data.currentSecret
+        && request.resource.data.seq == resource.data.seq + 1
+        && existsAfter(/databases/$(database)/documents/scores/$(guestId));
+      allow delete: if false;
+    }
+
     match /scores/{scoreId} {
-      allow get: if isOwner(scoreId) && !isGuestScoreId(scoreId);
+      allow get: if (isOwner(scoreId) && !isGuestScoreId(scoreId)) || isGuestScoreId(scoreId);
       allow list: if request.query.limit != null && request.query.limit <= 100;
       allow create: if isValidScore(request.resource.data, scoreId)
         && request.resource.data.createdAt == request.time
         && (
           (isOwner(scoreId) && !isGuestScoreId(scoreId))
-          || (!isAuthenticated() && isGuestScoreId(scoreId))
+          || isAuthorizedGuestCreate(scoreId)
         );
-      allow update: if isOwner(scoreId)
-        && !isGuestScoreId(scoreId)
-        && resource.data.ownerId == request.auth.uid
-        && isValidScore(request.resource.data, scoreId)
+      allow update: if isValidScore(request.resource.data, scoreId)
+        && resource.data.ownerId == scoreId
         && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
-        && request.resource.data.score > resource.data.score;
+        && isAllowedScoreUpdateChange()
+        && (
+          (isOwner(scoreId) && !isGuestScoreId(scoreId))
+          || isAuthorizedGuestUpdate(scoreId)
+        );
       allow delete: if false;
     }
 

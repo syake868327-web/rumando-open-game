@@ -1,13 +1,15 @@
-// オンラインランキング（Firestore + 任意の Firebase Auth Google連携）
-// Googleアカウント登録・ログイン無しで誰でもそのままスコア登録＆閲覧が可能。
-// 任意で Google ログインした場合は UID ごとに自己ベストを上書き共有できる。
+// オンラインランキング（1人1枠固定・自己ベスト自動上書き）
+// ・Googleアカウント不要：端末ごとに1つの永続プレイヤーID＋秘密更新キー（/score_auth）を生成・保持
+// ・名前を変えても同じプレイヤーなら常に同じ1枠（/scores/{playerId}）を上書きし、複数登録されない
+// ・最高記録を出した瞬間に自動でランキングを上書き更新する
 const FB_VER = '11.0.2';
 const FB = (m) => `https://www.gstatic.com/firebasejs/${FB_VER}/${m}.js`;
 
-const GUEST_BEST_KEY = 'rumando-guest-best';
-const GUEST_IDS_KEY = 'rumando-guest-ids';
+const CRED_STORAGE_KEY = 'rumando-player-cred-v2';
+const CRED_COOKIE_NAME = 'rumando_player_cred_v2';
 
 let ctxPromise = null;
+let writeQueue = Promise.resolve();
 
 function init() {
   if (!ctxPromise) {
@@ -59,108 +61,87 @@ function handleFirestoreError(auth, error, operationType, path) {
   throw new Error(JSON.stringify(errInfo));
 }
 
-function generateGuestScoreId() {
+function randomBase62(len) {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = new Uint8Array(24);
+  const bytes = new Uint8Array(len);
   crypto.getRandomValues(bytes);
-  let out = 'guest_';
-  for (let i = 0; i < 24; i++) out += chars[bytes[i] % chars.length];
+  let out = '';
+  for (let i = 0; i < len; i++) out += chars[bytes[i] % chars.length];
   return out;
 }
 
-function getSavedGuestIds() {
+function nextDistinctSecret(prev) {
+  let s = randomBase62(40);
+  while (s === prev) s = randomBase62(40);
+  return s;
+}
+
+function readCookieCred() {
   try {
-    const raw = JSON.parse(localStorage.getItem(GUEST_IDS_KEY) || '[]');
-    return Array.isArray(raw) ? raw : [];
-  } catch {
-    return [];
-  }
-}
-
-function rememberGuestSubmission(docId, score) {
-  try {
-    localStorage.setItem(GUEST_BEST_KEY, String(score));
-    const ids = getSavedGuestIds();
-    ids.push(docId);
-    localStorage.setItem(GUEST_IDS_KEY, JSON.stringify(ids.slice(-50)));
-  } catch {
-    // storage disabled
-  }
-}
-
-export function isMyScore(row, uid) {
-  if (uid && row.ownerId === uid) return true;
-  return getSavedGuestIds().includes(row.id || row.ownerId);
-}
-
-/** ページ読み込み時に先に初期化しておく */
-export function warmup() {
-  return init().catch((e) => console.warn('ranking init failed', e));
-}
-
-export async function onUserChange(cb) {
-  try {
-    const { authMod, auth } = await init();
-    authMod.onAuthStateChanged(auth, (user) => cb(user));
-  } catch (e) {
-    console.warn(e);
-  }
-}
-
-export async function currentUid() {
-  try {
-    const { auth } = await init();
-    return auth.currentUser?.uid ?? null;
+    const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + CRED_COOKIE_NAME + '=([^;]+)'));
+    if (!m) return null;
+    return JSON.parse(decodeURIComponent(m[1]));
   } catch {
     return null;
   }
 }
 
-export async function signOutUser() {
-  const { authMod, auth } = await init();
-  await authMod.signOut(auth);
-}
-
-/** 127.0.0.1 は Firebase Auth で許可されないため localhost に寄せる */
-export function standaloneUrl() {
-  const u = new URL(window.location.href);
-  if (u.hostname === '127.0.0.1') u.hostname = 'localhost';
-  return u.toString();
-}
-
-if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
-  window.location.replace(standaloneUrl());
-}
-
-export const isEmbedded = (() => {
-  try { return window.self !== window.top; } catch { return true; }
-})();
-
-const POPUP_ERRORS = new Set([
-  'auth/popup-blocked',
-  'auth/popup-closed-by-user',
-  'auth/cancelled-popup-request',
-  'auth/unauthorized-domain',
-]);
-
-export async function signIn() {
-  if (window.location.hostname === '127.0.0.1') {
-    window.location.replace(standaloneUrl());
-    throw new Error('SIGNIN_POPUP');
-  }
-  const { authMod, auth } = await init();
-  if (auth.currentUser) return auth.currentUser;
+function persistCred(cred) {
+  const json = JSON.stringify(cred);
   try {
-    const cred = await authMod.signInWithPopup(auth, new authMod.GoogleAuthProvider());
-    return cred.user;
-  } catch (e) {
-    if (POPUP_ERRORS.has(e?.code)) {
-      const err = new Error('SIGNIN_POPUP');
-      err.code = e.code;
-      throw err;
-    }
-    throw e;
+    localStorage.setItem(CRED_STORAGE_KEY, json);
+  } catch {
+    // ignore storage quota errors
   }
+  try {
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${CRED_COOKIE_NAME}=${encodeURIComponent(json)}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+  } catch {
+    // ignore cookie errors
+  }
+}
+
+function isValidCredShape(c) {
+  return c
+    && typeof c.playerId === 'string'
+    && /^guest_[A-Za-z0-9]{24}$/.test(c.playerId)
+    && typeof c.currentSecret === 'string'
+    && /^[A-Za-z0-9]{40}$/.test(c.currentSecret);
+}
+
+/** 端末ごとの単一プレイヤー認証情報を取得（無ければ初回のみ生成して永続化） */
+export function getOrCreateGuestCred() {
+  let cred = null;
+  try {
+    cred = JSON.parse(localStorage.getItem(CRED_STORAGE_KEY) || 'null');
+  } catch {
+    cred = null;
+  }
+  if (!isValidCredShape(cred)) {
+    cred = readCookieCred();
+  }
+  if (!isValidCredShape(cred)) {
+    cred = {
+      playerId: 'guest_' + randomBase62(24),
+      currentSecret: randomBase62(40),
+      pendingSecret: null,
+    };
+  }
+  persistCred(cred);
+  return cred;
+}
+
+export function isMyScore(row, uid) {
+  const cred = getOrCreateGuestCred();
+  const id = row.id || row.ownerId;
+  if (uid && id === uid) return true;
+  return id === cred.playerId;
+}
+
+/** ページ読み込み時に先に初期化しておく */
+export function warmup() {
+  getOrCreateGuestCred();
+  return init().catch((e) => console.warn('ranking init failed', e));
 }
 
 /** 上位スコアを取得（誰でも閲覧可） */
@@ -175,74 +156,265 @@ export async function fetchRanking(n = 50) {
   }
 }
 
-/**
- * スコアを登録。
- * - 未ログイン（デフォルト）: Googleアカウント不要でゲストとしてそのまま登録（この端末の登録ベスト更新時）。
- * - Googleログイン中（任意）: UID ごとの自己ベスト更新時に上書き保存。
- * @returns {{updated:boolean, best:number, mode:'guest'|'google'}}
- */
-export async function submitScore({ name, score, integrity, straightness, timeMs }) {
-  const { fsMod, db, auth } = await init();
-  const { doc, getDoc, setDoc, serverTimestamp } = fsMod;
-  const user = auth.currentUser;
+// 排他キューで連続更新時のシークレットローテーション競合を防ぐ
+function enqueueWrite(fn) {
+  const run = writeQueue.then(fn, fn);
+  writeQueue = run.catch(() => {});
+  return run;
+}
 
-  // 1) Google アカウントでログインしていない場合（ログイン不要のゲスト登録）
-  if (!user) {
-    const prevGuestBest = Number(localStorage.getItem(GUEST_BEST_KEY) ?? -1);
-    if (prevGuestBest >= score) {
-      return { updated: false, best: prevGuestBest, mode: 'guest' };
+async function commitGuestBatch(fsMod, db, cred, isCreate, buildScoreWrite) {
+  const { doc, writeBatch, serverTimestamp, increment } = fsMod;
+  const authRef = doc(db, 'score_auth', cred.playerId);
+  const scoreRef = doc(db, 'scores', cred.playerId);
+
+  const attempt = async (activeSecret) => {
+    const batch = writeBatch(db);
+    if (isCreate) {
+      const initPrev = nextDistinctSecret(activeSecret);
+      batch.set(authRef, {
+        playerId: cred.playerId,
+        currentSecret: activeSecret,
+        lastSecret: initPrev,
+        seq: 1,
+        updatedAt: serverTimestamp(),
+      });
+      buildScoreWrite(batch, scoreRef);
+      await batch.commit();
+      cred.currentSecret = activeSecret;
+      cred.pendingSecret = null;
+      persistCred(cred);
+    } else {
+      const rotated = nextDistinctSecret(activeSecret);
+      cred.pendingSecret = rotated;
+      persistCred(cred);
+      batch.update(authRef, {
+        lastSecret: activeSecret,
+        currentSecret: rotated,
+        seq: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      buildScoreWrite(batch, scoreRef);
+      await batch.commit();
+      cred.currentSecret = rotated;
+      cred.pendingSecret = null;
+      persistCred(cred);
     }
-    const guestId = generateGuestScoreId();
-    const path = `scores/${guestId}`;
-    const data = {
-      ownerId: guestId,
-      name,
-      score,
-      integrity,
-      straightness,
-      timeMs,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    try {
-      await setDoc(doc(db, 'scores', guestId), data);
-    } catch (e) {
-      handleFirestoreError(auth, e, OperationType.CREATE, path);
-    }
-    rememberGuestSubmission(guestId, score);
-    return { updated: true, best: score, mode: 'guest' };
-  }
-
-  // 2) 任意で Google ログインしている場合（1アカウント1件の自己ベスト更新）
-  const path = `scores/${user.uid}`;
-  const ref = doc(db, 'scores', user.uid);
-
-  let existing = null;
-  try {
-    const snap = await getDoc(ref);
-    existing = snap.exists() ? snap.data() : null;
-  } catch (e) {
-    handleFirestoreError(auth, e, OperationType.GET, path);
-  }
-
-  if (existing && existing.score >= score) {
-    return { updated: false, best: existing.score, mode: 'google' };
-  }
-
-  const data = {
-    ownerId: user.uid,
-    name,
-    score,
-    integrity,
-    straightness,
-    timeMs,
-    createdAt: existing ? existing.createdAt : serverTimestamp(),
-    updatedAt: serverTimestamp(),
   };
+
   try {
-    await setDoc(ref, data);
-  } catch (e) {
-    handleFirestoreError(auth, e, existing ? OperationType.UPDATE : OperationType.CREATE, path);
+    await attempt(cred.currentSecret);
+  } catch (err) {
+    // 前回コミット直後にタブが閉じて pendingSecret 側がサーバーに反映済みだった場合のリカバリ
+    if (!isCreate && cred.pendingSecret && /^[A-Za-z0-9]{40}$/.test(cred.pendingSecret) && cred.pendingSecret !== cred.currentSecret) {
+      const fallback = cred.pendingSecret;
+      await attempt(fallback);
+    } else {
+      cred.pendingSecret = null;
+      persistCred(cred);
+      throw err;
+    }
   }
-  return { updated: true, best: score, mode: 'google' };
+}
+
+/**
+ * ゲーム終了時の自動ランキング同期（1人1枠固定）：
+ * - 初回プレイ: 新規に自分の1枠を作成
+ * - 自己ベスト更新時 (score > existing.score): 同じ1枠を新しいスコア＆現在の名前で自動上書き
+ * - 自己ベスト未更新でも名前が変わっていた場合: 同じ1枠の表示名だけを上書き
+ * @returns {Promise<{status:'created'|'overwritten'|'renamed'|'kept', best:number}>}
+ */
+export function syncBestScore({ name, score, integrity, straightness, timeMs }) {
+  return enqueueWrite(async () => {
+    const { fsMod, db, auth } = await init();
+    const { doc, getDoc, setDoc, updateDoc, serverTimestamp } = fsMod;
+    const user = auth.currentUser;
+
+    // すでに以前のセッションで Google ログイン済みの場合はその UID の1枠を引き続き使用（重複防止）
+    if (user) {
+      const path = `scores/${user.uid}`;
+      const ref = doc(db, 'scores', user.uid);
+      let existing = null;
+      try {
+        const snap = await getDoc(ref);
+        existing = snap.exists() ? snap.data() : null;
+      } catch (e) {
+        handleFirestoreError(auth, e, OperationType.GET, path);
+      }
+
+      if (!existing) {
+        try {
+          await setDoc(ref, {
+            ownerId: user.uid,
+            name,
+            score,
+            integrity,
+            straightness,
+            timeMs,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (e) {
+          handleFirestoreError(auth, e, OperationType.CREATE, path);
+        }
+        return { status: 'created', best: score };
+      }
+
+      if (score > existing.score) {
+        try {
+          await setDoc(ref, {
+            ownerId: user.uid,
+            name,
+            score,
+            integrity,
+            straightness,
+            timeMs,
+            createdAt: existing.createdAt,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (e) {
+          handleFirestoreError(auth, e, OperationType.UPDATE, path);
+        }
+        return { status: 'overwritten', best: score };
+      }
+
+      if (existing.name !== name) {
+        try {
+          await updateDoc(ref, { name, updatedAt: serverTimestamp() });
+        } catch (e) {
+          handleFirestoreError(auth, e, OperationType.UPDATE, path);
+        }
+        return { status: 'renamed', best: existing.score };
+      }
+
+      return { status: 'kept', best: existing.score };
+    }
+
+    // デフォルト（Googleアカウント不要）：端末固有の単一 guestId の1枠を作成・上書き
+    const cred = getOrCreateGuestCred();
+    const path = `scores/${cred.playerId}`;
+    const scoreRef = doc(db, 'scores', cred.playerId);
+
+    let existing = null;
+    try {
+      const snap = await getDoc(scoreRef);
+      existing = snap.exists() ? snap.data() : null;
+    } catch (e) {
+      handleFirestoreError(auth, e, OperationType.GET, path);
+    }
+
+    if (!existing) {
+      try {
+        await commitGuestBatch(fsMod, db, cred, true, (batch, ref) => {
+          batch.set(ref, {
+            ownerId: cred.playerId,
+            name,
+            score,
+            integrity,
+            straightness,
+            timeMs,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        });
+      } catch (e) {
+        handleFirestoreError(auth, e, OperationType.CREATE, path);
+      }
+      return { status: 'created', best: score };
+    }
+
+    if (score > existing.score) {
+      try {
+        await commitGuestBatch(fsMod, db, cred, false, (batch, ref) => {
+          batch.set(ref, {
+            ownerId: cred.playerId,
+            name,
+            score,
+            integrity,
+            straightness,
+            timeMs,
+            createdAt: existing.createdAt,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      } catch (e) {
+        handleFirestoreError(auth, e, OperationType.UPDATE, path);
+      }
+      return { status: 'overwritten', best: score };
+    }
+
+    if (existing.name !== name) {
+      try {
+        await commitGuestBatch(fsMod, db, cred, false, (batch, ref) => {
+          batch.update(ref, { name, updatedAt: serverTimestamp() });
+        });
+      } catch (e) {
+        handleFirestoreError(auth, e, OperationType.UPDATE, path);
+      }
+      return { status: 'renamed', best: existing.score };
+    }
+
+    return { status: 'kept', best: existing.score };
+  });
+}
+
+/**
+ * 登録済みの自分のランキング1枠の表示名だけを変更する（スコアはそのまま維持、別枠は作らない）
+ */
+export function renameMyEntry(newName) {
+  return enqueueWrite(async () => {
+    const { fsMod, db, auth } = await init();
+    const { doc, getDoc, updateDoc, serverTimestamp } = fsMod;
+    const user = auth.currentUser;
+
+    if (user) {
+      const path = `scores/${user.uid}`;
+      const ref = doc(db, 'scores', user.uid);
+      let existing = null;
+      try {
+        const snap = await getDoc(ref);
+        existing = snap.exists() ? snap.data() : null;
+      } catch (e) {
+        handleFirestoreError(auth, e, OperationType.GET, path);
+      }
+      if (!existing) return { updated: false, exists: false };
+      if (existing.name === newName) return { updated: false, exists: true, best: existing.score };
+      try {
+        await updateDoc(ref, { name: newName, updatedAt: serverTimestamp() });
+      } catch (e) {
+        handleFirestoreError(auth, e, OperationType.UPDATE, path);
+      }
+      return { updated: true, exists: true, best: existing.score };
+    }
+
+    const cred = getOrCreateGuestCred();
+    const path = `scores/${cred.playerId}`;
+    const scoreRef = doc(db, 'scores', cred.playerId);
+    let existing = null;
+    try {
+      const snap = await getDoc(scoreRef);
+      existing = snap.exists() ? snap.data() : null;
+    } catch (e) {
+      handleFirestoreError(auth, e, OperationType.GET, path);
+    }
+    if (!existing) return { updated: false, exists: false };
+    if (existing.name === newName) return { updated: false, exists: true, best: existing.score };
+    try {
+      await commitGuestBatch(fsMod, db, cred, false, (batch, ref) => {
+        batch.update(ref, { name: newName, updatedAt: serverTimestamp() });
+      });
+    } catch (e) {
+      handleFirestoreError(auth, e, OperationType.UPDATE, path);
+    }
+    return { updated: true, exists: true, best: existing.score };
+  });
+}
+
+export async function currentUid() {
+  try {
+    const { auth } = await init();
+    return auth.currentUser?.uid ?? null;
+  } catch {
+    return null;
+  }
 }

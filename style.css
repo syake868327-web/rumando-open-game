@@ -221,7 +221,29 @@ h2 { color: var(--purple-deep); letter-spacing: 0.03em; }
   font-size: 14px;
   color: #463556;
   line-height: 1.75;
-  margin: 0 0 16px;
+  margin: 0 0 12px;
+}
+.start-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 auto 6px;
+  font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+}
+.start-name label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--purple-deep);
+}
+.start-name input {
+  width: 175px;
+  font-size: 14px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #cbbad9;
+  background: rgba(255, 255, 255, 0.9);
+  font-family: inherit;
 }
 .buttons { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 14px; }
 .btn {

@@ -2132,27 +2132,27 @@ function rankTitle(score) {
 }
 
 let lastResult = null;
+let autoSyncSucceeded = false;
 
 function showResult() {
   if (state.phase === 'result') return;
   state.phase = 'result';
   lastResult = computeScore();
+  autoSyncSucceeded = false;
   const r = lastResult;
   $('result-score').textContent = r.score.toLocaleString();
   $('result-title').textContent = rankTitle(r.score);
   $('result-integrity').textContent = `${r.integrity.toFixed(1)}%`;
   $('result-straight').textContent = `${Math.round(r.straightness * 100)}%`;
   $('result-time').textContent = `${(r.timeMs / 1000).toFixed(2)}秒`;
-  $('submit-status').textContent = '';
-  $('submit-status').className = 'status';
-  $('signin-link').classList.add('hidden');
   $('submit-btn').disabled = false;
-  const best = Number(localStorage.getItem('rumando-best') || 0);
-  if (r.score > best) localStorage.setItem('rumando-best', String(r.score));
-  $('result-best').textContent = r.score > best ? '自己ベスト更新！' : `この端末の自己ベスト: ${best.toLocaleString()}`;
+  const prevBest = Number(localStorage.getItem('rumando-best') || -1);
+  if (r.score > prevBest) localStorage.setItem('rumando-best', String(r.score));
+  $('result-best').textContent = r.score > prevBest ? '自己ベスト更新！' : `この端末の自己ベスト: ${prevBest.toLocaleString()}点`;
   const text = `ルマンド開封チャレンジで ${r.score.toLocaleString()}点！【${rankTitle(r.score)}】完全度${r.integrity.toFixed(1)}% #ルマンド開封チャレンジ`;
   $('share-x').href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(location.origin + location.pathname)}`;
   show(resultScreen);
+  autoSyncResult(r);
 }
 
 // ---------------------------------------------------------------------------
@@ -2228,54 +2228,128 @@ function startGame() {
 }
 
 // ---------------------------------------------------------------------------
-// ランキング UI
+// ランキング UI（1人1枠固定・最高記録は自動上書き・名前変更も同じ1枠を上書き）
 // ---------------------------------------------------------------------------
-let currentUser = null;
-const renderAuthNote = () => {
-  const note = $('submit-note');
-  if (!note) return;
-  if (currentUser) {
-    note.textContent = 'Google連携中（1アカウント1件で自己ベストを更新します）。';
-  } else {
-    note.innerHTML = 'ログイン不要！ニックネームだけでそのまま登録できます（<button id="google-login-btn" class="link-btn" type="button">Google連携も可</button>）。';
-    $('google-login-btn')?.addEventListener('click', optionalGoogleLogin);
-  }
-};
+Ranking.warmup();
 
-async function optionalGoogleLogin() {
+const startNameInput = $('start-name-input');
+const nameInput = $('name-input');
+
+function sanitizeNickname(raw) {
+  return String(raw || '').trim().replace(/[\u0000-\u001f<>]/g, '').slice(0, 16);
+}
+
+const initialSavedName = sanitizeNickname(localStorage.getItem('rumando-name') || '');
+startNameInput.value = initialSavedName;
+nameInput.value = initialSavedName;
+
+startNameInput.addEventListener('input', () => {
+  const clean = sanitizeNickname(startNameInput.value);
+  nameInput.value = startNameInput.value;
+  if (clean) localStorage.setItem('rumando-name', clean);
+});
+
+function getEffectiveNickname() {
+  const typed = sanitizeNickname(nameInput.value) || sanitizeNickname(startNameInput.value) || sanitizeNickname(localStorage.getItem('rumando-name'));
+  if (typed) {
+    localStorage.setItem('rumando-name', typed);
+    startNameInput.value = typed;
+    nameInput.value = typed;
+    return typed;
+  }
+  return '名無しの開封師';
+}
+
+async function autoSyncResult(r) {
   const status = $('submit-status');
+  const usedName = getEffectiveNickname();
+  status.textContent = 'ランキングを自動更新中…';
+  status.className = 'status';
   try {
-    await Ranking.signIn();
-    status.textContent = 'Googleアカウントと連携しました！';
-    status.className = 'status ok';
-    $('signin-link').classList.add('hidden');
+    const res = await Ranking.syncBestScore({
+      name: usedName,
+      score: r.score,
+      integrity: r.integrity,
+      straightness: r.straightness,
+      timeMs: r.timeMs,
+    });
+    autoSyncSucceeded = true;
+    if (res.status === 'created') {
+      status.textContent = `✨ 「${usedName}」でランキングに自動登録しました！`;
+      status.className = 'status ok';
+    } else if (res.status === 'overwritten') {
+      status.textContent = `✨ 自己ベスト更新！ランキングの記録を自動で上書きしました！`;
+      status.className = 'status ok';
+    } else if (res.status === 'renamed') {
+      status.textContent = `表示名を「${usedName}」に上書きしました（登録ベスト: ${res.best.toLocaleString()}点）`;
+      status.className = 'status ok';
+    } else {
+      status.textContent = `登録中の自己ベスト: ${res.best.toLocaleString()}点（更新すると自動で上書きされます）`;
+      status.className = 'status';
+    }
   } catch (e) {
     console.error(e);
-    if (e.message === 'SIGNIN_POPUP') {
-      status.textContent = 'ポップアップが開けませんでした。ログイン不要でそのまま「ランキング登録」も押せます。';
-      const link = $('signin-link');
-      link.href = Ranking.standaloneUrl();
-      link.classList.remove('hidden');
-    } else {
-      status.textContent = 'Google連携をキャンセルしました（ログイン無しでも登録できます）。';
-    }
-    status.className = 'status';
+    status.textContent = '自動更新に失敗しました。「名前を変更」を押すと再試行できます。';
+    status.className = 'status error';
   }
 }
 
-Ranking.warmup();
-Ranking.onUserChange((u) => {
-  currentUser = u;
-  const box = $('user-box');
-  if (u) {
-    box.classList.remove('hidden');
-    $('user-name').textContent = u.displayName || 'ログイン中';
-  } else {
-    box.classList.add('hidden');
+async function updateDisplayName() {
+  const status = $('submit-status');
+  const name = sanitizeNickname(nameInput.value);
+  if (name.length < 1 || name.length > 16) {
+    status.textContent = '表示名は1〜16文字で入力してね';
+    status.className = 'status error';
+    return;
   }
-  renderAuthNote();
-});
-$('google-login-btn')?.addEventListener('click', optionalGoogleLogin);
+  localStorage.setItem('rumando-name', name);
+  startNameInput.value = name;
+  nameInput.value = name;
+
+  $('submit-btn').disabled = true;
+  status.textContent = '表示名を上書き中…';
+  status.className = 'status';
+  try {
+    if (!autoSyncSucceeded && lastResult) {
+      const res = await Ranking.syncBestScore({
+        name,
+        score: lastResult.score,
+        integrity: lastResult.integrity,
+        straightness: lastResult.straightness,
+        timeMs: lastResult.timeMs,
+      });
+      autoSyncSucceeded = true;
+      status.textContent = `✨ 「${name}」（${res.best.toLocaleString()}点）でランキングを上書きしました！`;
+      status.className = 'status ok';
+    } else {
+      const res = await Ranking.renameMyEntry(name);
+      if (!res.exists && lastResult) {
+        await Ranking.syncBestScore({
+          name,
+          score: lastResult.score,
+          integrity: lastResult.integrity,
+          straightness: lastResult.straightness,
+          timeMs: lastResult.timeMs,
+        });
+        autoSyncSucceeded = true;
+        status.textContent = `✨ 「${name}」でランキングに登録しました！`;
+        status.className = 'status ok';
+      } else if (res.updated) {
+        status.textContent = `✨ ランキングの表示名を「${name}」に上書きしました！（複数登録はされません）`;
+        status.className = 'status ok';
+      } else {
+        status.textContent = `現在の表示名はすでに「${name}」です`;
+        status.className = 'status';
+      }
+    }
+  } catch (e) {
+    console.error(e);
+    status.textContent = '名前の更新に失敗しました。もう一度お試しください。';
+    status.className = 'status error';
+  } finally {
+    $('submit-btn').disabled = false;
+  }
+}
 
 async function openRanking() {
   show(rankingScreen);
@@ -2284,8 +2358,7 @@ async function openRanking() {
   list.innerHTML = '';
   status.textContent = '読み込み中…';
   try {
-    const rows = await Ranking.fetchRanking(50);
-    const uid = currentUser?.uid;
+    const [rows, uid] = await Promise.all([Ranking.fetchRanking(50), Ranking.currentUid()]);
     status.textContent = rows.length ? '' : 'まだ記録がありません。最初の開封師になろう！';
     rows.forEach((r, i) => {
       const li = document.createElement('li');
@@ -2303,39 +2376,6 @@ async function openRanking() {
   }
 }
 
-const nameInput = $('name-input');
-nameInput.value = localStorage.getItem('rumando-name') || '';
-
-async function submit() {
-  if (!lastResult) return;
-  const status = $('submit-status');
-  const name = nameInput.value.trim().replace(/[\u0000-\u001f<>]/g, '');
-  if (name.length < 1 || name.length > 16) {
-    status.textContent = 'ニックネームは1〜16文字で入力してね';
-    status.className = 'status error';
-    return;
-  }
-  localStorage.setItem('rumando-name', name);
-  $('submit-btn').disabled = true;
-  status.textContent = '登録中…';
-  status.className = 'status';
-  try {
-    const res = await Ranking.submitScore({ name, ...lastResult, timeBonus: undefined });
-    if (res.updated) {
-      status.textContent = 'ランキングに登録しました！';
-      status.className = 'status ok';
-    } else {
-      status.textContent = `登録済みの自己ベスト（${res.best.toLocaleString()}点）の方が高いので更新しませんでした`;
-      status.className = 'status';
-    }
-  } catch (e) {
-    console.error(e);
-    status.textContent = '登録に失敗しました。もう一度お試しください。';
-    status.className = 'status error';
-    $('submit-btn').disabled = false;
-  }
-}
-
 $('start-btn').addEventListener('click', startGame);
 $('retry-btn').addEventListener('click', startGame);
 $('ranking-btn').addEventListener('click', openRanking);
@@ -2344,8 +2384,13 @@ $('ranking-close').addEventListener('click', () => {
   if (state.phase === 'result') show(resultScreen);
   else show(startScreen);
 });
-$('submit-btn').addEventListener('click', submit);
-$('logout-btn').addEventListener('click', () => Ranking.signOutUser());
+$('submit-btn').addEventListener('click', updateDisplayName);
+nameInput.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    updateDisplayName();
+  }
+});
 $('howto-btn').addEventListener('click', () => {
   document.getElementById('howto').scrollIntoView({ behavior: 'smooth' });
 });
@@ -2361,9 +2406,6 @@ muteBtn.addEventListener('click', () => {
   if (!muted) ensureAudio();
   renderMute();
 });
-if (Ranking.isEmbedded) {
-  $('signin-link').href = Ranking.standaloneUrl();
-}
 
 // ---------------------------------------------------------------------------
 // レンダーループ
