@@ -2231,6 +2231,38 @@ function startGame() {
 // ランキング UI
 // ---------------------------------------------------------------------------
 let currentUser = null;
+const renderAuthNote = () => {
+  const note = $('submit-note');
+  if (!note) return;
+  if (currentUser) {
+    note.textContent = 'Google連携中（1アカウント1件で自己ベストを更新します）。';
+  } else {
+    note.innerHTML = 'ログイン不要！ニックネームだけでそのまま登録できます（<button id="google-login-btn" class="link-btn" type="button">Google連携も可</button>）。';
+    $('google-login-btn')?.addEventListener('click', optionalGoogleLogin);
+  }
+};
+
+async function optionalGoogleLogin() {
+  const status = $('submit-status');
+  try {
+    await Ranking.signIn();
+    status.textContent = 'Googleアカウントと連携しました！';
+    status.className = 'status ok';
+    $('signin-link').classList.add('hidden');
+  } catch (e) {
+    console.error(e);
+    if (e.message === 'SIGNIN_POPUP') {
+      status.textContent = 'ポップアップが開けませんでした。ログイン不要でそのまま「ランキング登録」も押せます。';
+      const link = $('signin-link');
+      link.href = Ranking.standaloneUrl();
+      link.classList.remove('hidden');
+    } else {
+      status.textContent = 'Google連携をキャンセルしました（ログイン無しでも登録できます）。';
+    }
+    status.className = 'status';
+  }
+}
+
 Ranking.warmup();
 Ranking.onUserChange((u) => {
   currentUser = u;
@@ -2241,7 +2273,9 @@ Ranking.onUserChange((u) => {
   } else {
     box.classList.add('hidden');
   }
+  renderAuthNote();
 });
+$('google-login-btn')?.addEventListener('click', optionalGoogleLogin);
 
 async function openRanking() {
   show(rankingScreen);
@@ -2255,7 +2289,7 @@ async function openRanking() {
     status.textContent = rows.length ? '' : 'まだ記録がありません。最初の開封師になろう！';
     rows.forEach((r, i) => {
       const li = document.createElement('li');
-      if (r.ownerId === uid) li.classList.add('me');
+      if (Ranking.isMyScore(r, uid)) li.classList.add('me');
       const rank = document.createElement('span'); rank.className = 'rank'; rank.textContent = `${i + 1}`;
       const name = document.createElement('span'); name.className = 'name'; name.textContent = r.name;
       const integ = document.createElement('span'); integ.className = 'integ'; integ.textContent = `${Number(r.integrity).toFixed(1)}%`;
@@ -2296,14 +2330,7 @@ async function submit() {
     }
   } catch (e) {
     console.error(e);
-    if (e.message === 'SIGNIN_POPUP') {
-      status.textContent = 'ログインできませんでした。新しいタブで開いてログインしてください。';
-      const link = $('signin-link');
-      link.href = Ranking.standaloneUrl();
-      link.classList.remove('hidden');
-    } else {
-      status.textContent = '登録に失敗しました。もう一度お試しください。';
-    }
+    status.textContent = '登録に失敗しました。もう一度お試しください。';
     status.className = 'status error';
     $('submit-btn').disabled = false;
   }

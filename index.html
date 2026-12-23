@@ -68,7 +68,7 @@
           {
             "@type": "Question",
             "name": "ランキングに登録するには？",
-            "acceptedAnswer": { "@type": "Answer", "text": "結果画面でニックネームを入力して登録ボタンを押すと、Googleアカウントでログインして登録できます。ランキングの閲覧はログイン不要です。" }
+            "acceptedAnswer": { "@type": "Answer", "text": "Googleアカウントやログインは不要です。結果画面でニックネームを入力して「ランキング登録」を押すだけですぐに登録できます（任意でGoogle連携して端末間で自己ベストを引き継ぐことも可能です）。" }
           }
         ]
       }
@@ -150,7 +150,7 @@
             <input id="name-input" type="text" maxlength="16" placeholder="1〜16文字" autocomplete="nickname">
             <button id="submit-btn" class="btn primary small" type="button">ランキング登録</button>
           </div>
-          <p class="note">登録時に Google でログインします（表示されるのはニックネームのみ）。</p>
+          <p id="submit-note" class="note">ログイン不要！ニックネームだけでそのまま登録できます（<button id="google-login-btn" class="link-btn" type="button">Google連携も可</button>）。</p>
           <p id="submit-status" class="status"></p>
           <a id="signin-link" class="signin-link hidden" href="#" target="_blank" rel="noopener noreferrer">ブラウザで開いてログイン</a>
         </div>
@@ -192,10 +192,10 @@
       <p>合計最大10,000点。結果画面からニックネームを入力してオンラインランキングに登録し、全国の開封師と腕前を競えます。</p>
       <h2>よくある質問</h2>
       <dl class="faq">
-        <dt>ランキングを見るのにログインは必要？</dt>
-        <dd>いいえ。ランキングは誰でも閲覧できます。スコアを登録するときだけ Google アカウントでログインします。</dd>
+        <dt>ランキング登録や閲覧にGoogleアカウント（ログイン）は必要？</dt>
+        <dd>いいえ、不要です！ニックネームを入力するだけで誰でもそのまま登録・閲覧できます（任意でGoogle連携して別端末と自己ベストを共有することもできます）。</dd>
         <dt>何回でも登録できる？</dt>
-        <dd>1人1件、自己ベストを更新したときだけランキングが更新されます。</dd>
+        <dd>自己ベストを更新したときに新しい記録を登録できます。</dd>
         <dt>音を消したい</dt>
         <dd>画面右上のスピーカーボタンでオン／オフを切り替えられます。</dd>
       </dl>
